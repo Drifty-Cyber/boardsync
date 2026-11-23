@@ -1,0 +1,12 @@
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+.env
+.env.*
+!.env.example
+node_modules/
+realtime/dist/
+web/test-results/
+web/playwright-report/
