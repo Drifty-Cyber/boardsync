@@ -97,6 +97,8 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // Timestamps are stored without zone; both services must read and write them as UTC.
+            'timezone' => 'UTC',
         ],
 
         'sqlsrv' => [

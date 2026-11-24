@@ -72,6 +72,19 @@ describe("upgrade authentication", () => {
     await expect(client().connect(url, board, once)).rejects.toThrow("HTTP 401");
   });
 
+  it("accepts tickets written the way Laravel writes them (naive UTC), whatever the server time zone", async () => {
+    const ticket = "c".repeat(64);
+    const { createHash } = await import("node:crypto");
+    const inThirtySeconds = new Date(Date.now() + 30_000).toISOString().replace("T", " ").replace("Z", "");
+    await db.pool.query(
+      "INSERT INTO realtime_tickets (token_hash, board_id, user_id, user_name, role, expires_at) VALUES ($1, $2, $3, 'Owner', 'admin', $4)",
+      [createHash("sha256").update(ticket).digest("hex"), board, owner, inThirtySeconds],
+    );
+    const zone = await db.pool.query<{ TimeZone: string }>("SHOW timezone");
+    expect(zone.rows[0]!.TimeZone).toBe("UTC");
+    await client().connect(url, board, ticket);
+  });
+
   it("lets exactly one of two racing sockets use a ticket", async () => {
     const ticket = await issueTicket(db, board, owner);
     const results = await Promise.allSettled([client().connect(url, board, ticket), client().connect(url, board, ticket)]);

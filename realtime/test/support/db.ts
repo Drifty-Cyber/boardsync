@@ -1,5 +1,4 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import pg from "pg";
 import { Database } from "../../src/db.js";
 
 /**
@@ -9,7 +8,7 @@ import { Database } from "../../src/db.js";
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres@127.0.0.1:5432/boardsync_test";
 
 export function testDatabase(): Database {
-  return new Database(new pg.Pool({ connectionString: TEST_DATABASE_URL, max: 10 }));
+  return Database.connect(TEST_DATABASE_URL);
 }
 
 export async function resetDatabase(db: Database): Promise<void> {

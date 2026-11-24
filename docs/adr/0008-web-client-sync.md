@@ -1,0 +1,21 @@
+# ADR 0008: Browser sync client, offline cache and local data hygiene
+
+Status: accepted (M3)
+
+## Context
+
+The browser needs a Yjs provider that understands this server's tickets, close codes and notices (ADR 0004, ADR 0007), keeps working offline, and does not leave board contents behind on shared machines.
+
+## Decision
+
+- **Own provider.** `web/src/lib/realtime/connection.ts` (about 300 lines) instead of `y-websocket`'s client. Every connection attempt fetches a fresh single-use ticket from a same-origin route. Close codes drive behaviour: 4001/4003 reconnect within half a second (the API decides again), 4004 stops for good, 4008/4009 back off 10 to 20 seconds, anything else backs off exponentially with full jitter up to 30 seconds. A `rate_limited` notice schedules a client-side resync (close 4100 and reconnect) so updates the server dropped are resent by the handshake. `start()`/`stop()` are idempotent and guarded by a generation counter, so React StrictMode's double effects cannot open two sockets.
+- **Offline cache.** `y-indexeddb` stores each board in its own database, named `boardsync:<userId>:<boardId>`, so two accounts on one browser never share a cache. Edits made offline sit in the document and IndexedDB; the next sync handshake exchanges them. The board renders from the cache before the network answers.
+- **Local data hygiene.** Database names are also recorded in localStorage. Signing out wipes every Boardsync database (via `indexedDB.databases()` and the registry). Losing access (ticket refused with 403/404) or a deleted board wipes that board's database.
+- **Text editing.** Plain `<input>`/`<textarea>` bound to `Y.Text` by a minimal diff (common prefix and suffix), and the caret is moved through remote deltas, so concurrent typing merges without a rich-text editor.
+- **Drag and drop.** Native HTML5 drag and drop computes a slot from element midpoints. The card dialog also offers "move to list and position" controls, so every move is possible from the keyboard.
+
+## Consequences
+
+- No third-party provider to audit, at the cost of owning reconnect logic (unit tested with a fake socket).
+- A user who signs out by closing the browser, rather than with the Sign out button, leaves their cache until the next sign-out on that browser; the server never sends a board's data to anyone without a valid ticket, so the risk is limited to someone with access to the same OS account.
+- Undo/redo is not implemented (`Y.UndoManager` scoped to the local origin is the natural next step).

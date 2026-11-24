@@ -10,3 +10,4 @@ node_modules/
 realtime/dist/
 web/test-results/
 web/playwright-report/
+.claude/

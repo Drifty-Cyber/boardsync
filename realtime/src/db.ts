@@ -12,8 +12,13 @@ export type TicketClaims = { userId: number; userName: string; role: "admin" | "
 export class Database {
   constructor(readonly pool: pg.Pool) {}
 
-  static connect(url: string): Database {
-    return new Database(new pg.Pool({ connectionString: url, max: 10 }));
+  /**
+   * Columns are `timestamp without time zone` written as UTC by Laravel, so
+   * every session must run in UTC or `now()` comparisons (ticket expiry) shift
+   * by the server's offset.
+   */
+  static connect(url: string, max = 10): Database {
+    return new Database(new pg.Pool({ connectionString: url, max, options: "-c timezone=UTC" }));
   }
 
   async close(): Promise<void> {
