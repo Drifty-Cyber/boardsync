@@ -27,6 +27,7 @@
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "eslint": "^10.15.0",
+    "fractional-indexing": "^4.0.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",

@@ -77,7 +77,7 @@ Token buckets per connection for document updates, presence updates and bytes, p
 
 ### 5. Persisting CRDT state and snapshots
 
-Incoming updates are merged and appended to `board_doc_updates` in short batches. When the log grows past a threshold, or the room unloads, the server writes the full encoded state to `board_docs` and deletes the folded log rows in one transaction, and keeps a point-in-time copy in `board_doc_snapshots`. Loading a room is snapshot plus remaining log. Any update lost in a crash between batches is still held by connected clients and comes back in the next sync handshake. Proof: tests for load after restart, compaction equivalence and snapshot retention.
+Incoming updates are merged and appended to `board_doc_updates` in short batches. When the log grows past a threshold, or the room unloads, the server writes the full encoded state to `board_docs` and deletes the folded log rows in one transaction, and keeps a point-in-time copy in `board_doc_snapshots`. Loading a room is snapshot plus remaining log. Any update lost in a crash between batches is still held by connected clients and comes back in the next sync handshake. Proof: tests for load after restart, compaction equivalence and snapshot retention. Details in ADR 0006; limits in ADR 0007.
 
 ## Security baseline
 
@@ -92,9 +92,9 @@ Incoming updates are merged and appended to `board_doc_updates` in short batches
 
 ## Milestones
 
-- [ ] M0: repo skeleton, PLAN, ADRs, CI, auth (register, login, logout, me)
-- [ ] M1: workspaces, boards, members, roles and policies, real-time tickets
-- [ ] M2: real-time server: ticket auth, rooms, Yjs sync, persistence and snapshots, rate limits, revocation; multi-client concurrency tests
+- [x] M0: repo skeleton, PLAN, ADRs, CI, auth (register, login, logout, me)
+- [x] M1: workspaces, boards, members, roles and policies, real-time tickets (comment and activity endpoints landed here too)
+- [x] M2: real-time server: ticket auth, rooms, Yjs sync, persistence and snapshots, rate limits, revocation; multi-client concurrency tests
 - [ ] M3: web app: auth, workspaces, board UI on Yjs with drag and drop, offline cache and reconnect
 - [ ] M4: presence and live cursors, comments, activity log
 - [ ] M5: two-browser Playwright e2e, Docker Compose, README, security review
