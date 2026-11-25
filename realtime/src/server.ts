@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { isUuid } from "./board-schema.js";
+import { clientIp } from "./client-ip.js";
 import type { Config } from "./config.js";
 import type { Database, TicketClaims } from "./db.js";
 import { CLOSE, colorFor } from "./protocol.js";
@@ -102,7 +103,7 @@ export class RealtimeServer {
     socket.on("error", () => undefined);
     if (this.closing) return this.reject(socket, 503, "Service Unavailable");
 
-    const ip = req.socket.remoteAddress ?? "unknown";
+    const ip = clientIp(req.socket.remoteAddress, req.headers["x-forwarded-for"], this.config.trustedProxies);
     if (!this.upgradeLimiter.take(ip)) return this.reject(socket, 429, "Too Many Requests");
 
     const origin = req.headers.origin;

@@ -1,0 +1,25 @@
+# Caddy gets and renews HTTPS certificates automatically. It overwrites any
+# X-Forwarded-For the browser sends, so services behind it can trust the header.
+{
+	email {$ACME_EMAIL}
+}
+
+(security) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}
+
+# The web app. The API has no public address: only the web server calls it.
+{$WEB_DOMAIN} {
+	import security
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+# Board sockets (tickets and origin checks happen in the realtime server).
+{$WS_DOMAIN} {
+	import security
+	reverse_proxy realtime:4100
+}

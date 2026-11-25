@@ -1,3 +1,6 @@
+import type { BlockList } from "node:net";
+import { parseTrustedProxies } from "./client-ip.js";
+
 export type Limits = {
   /** Largest WebSocket frame accepted, in bytes. */
   maxFrameBytes: number;
@@ -35,6 +38,8 @@ export type Config = {
   snapshotsToKeep: number;
   /** How long an empty room stays in memory before it is flushed and unloaded. */
   roomIdleMs: number;
+  /** Reverse proxies whose X-Forwarded-For is believed for per-IP limits. */
+  trustedProxies: BlockList;
 };
 
 export const defaultLimits: Limits = {
@@ -94,5 +99,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     compactAfterUpdates: int(env.COMPACT_AFTER_UPDATES, 200),
     snapshotsToKeep: int(env.SNAPSHOTS_TO_KEEP, 20),
     roomIdleMs: int(env.ROOM_IDLE_MS, 30_000),
+    trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES),
   };
 }

@@ -1,0 +1,125 @@
+# Boardsync on one machine.
+#
+#   cp infra/.env.example infra/.env   # fill in secrets and domains
+#   docker compose -f infra/docker-compose.yml --env-file infra/.env up -d --build
+#
+# Only Caddy publishes ports. Postgres, the API, the realtime server and the
+# web app are on a private network with a fixed subnet, so each service can
+# name exactly which proxy it trusts for client addresses.
+
+name: boardsync
+
+x-api: &api
+  build:
+    context: ../api
+  image: boardsync-api:latest
+  restart: unless-stopped
+  environment:
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_KEY: ${APP_KEY:?set APP_KEY in infra/.env}
+    APP_URL: https://${WEB_DOMAIN}
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_DATABASE: boardsync
+    DB_USERNAME: boardsync
+    DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in infra/.env}
+    CACHE_STORE: database
+    SESSION_DRIVER: array
+    QUEUE_CONNECTION: sync
+    # Only the web container may report the browser's address.
+    TRUSTED_PROXIES: 172.31.0.0/24
+    SANCTUM_TOKEN_EXPIRATION_MINUTES: "10080"
+    REALTIME_TICKET_TTL_SECONDS: "60"
+  depends_on:
+    postgres:
+      condition: service_healthy
+  networks: [internal]
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:?set WEB_DOMAIN}
+      WS_DOMAIN: ${WS_DOMAIN:?set WS_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web, realtime]
+    networks: [internal]
+
+  web:
+    build:
+      context: ../web
+    image: boardsync-web:latest
+    restart: unless-stopped
+    environment:
+      BOARDSYNC_API_URL: http://api:8000/api/v1
+      REALTIME_PUBLIC_URL: wss://${WS_DOMAIN}
+      # Caddy sits in front and writes X-Forwarded-For.
+      TRUST_PROXY: "1"
+    depends_on: [api]
+    networks: [internal]
+
+  api:
+    <<: *api
+    command: ["web"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    <<: *api
+    command: ["migrate"]
+    restart: "no"
+    healthcheck:
+      disable: true
+
+  realtime:
+    build:
+      context: ../realtime
+    image: boardsync-realtime:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://boardsync:${DB_PASSWORD}@postgres:5432/boardsync
+      ALLOWED_ORIGINS: https://${WEB_DOMAIN}
+      TRUSTED_PROXIES: 172.31.0.0/24
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [internal]
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: boardsync
+      POSTGRES_USER: boardsync
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in infra/.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boardsync -d boardsync"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [internal]
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

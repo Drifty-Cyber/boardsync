@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type * as Y from "yjs";
 import { applyLocalEdit, transformIndex } from "@/lib/board/text-diff";
 
@@ -36,11 +37,14 @@ export function CollabText({ ytext, label, maxLength, multiline, readOnly, class
         return;
       }
       // Someone else typed while we are editing: keep our caret where it was.
+      // Render and restore the caret synchronously. Deferring either lets the
+      // next keystroke land at the end of the field, or be diffed against
+      // stale text and undo the remote edit.
       const delta = event.delta as Array<{ retain?: number; insert?: unknown; delete?: number }>;
       const start = transformIndex(el.selectionStart ?? 0, delta);
       const end = transformIndex(el.selectionEnd ?? 0, delta);
-      setValue(next);
-      requestAnimationFrame(() => el.setSelectionRange(start, end));
+      flushSync(() => setValue(next));
+      el.setSelectionRange(start, end);
     };
     ytext.observe(observer);
     return () => ytext.unobserve(observer);
