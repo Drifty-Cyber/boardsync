@@ -173,7 +173,9 @@ export class BoardConnection {
 
     if (!ticket.ok) {
       if (ticket.status === 401) return this.set({ status: "signed_out" });
-      if (ticket.status === 403 || ticket.status === 404) return this.set({ status: "denied" });
+      // The API answers 404 for boards the user cannot see. Anything else (403 from a
+      // proxy check, 5xx, network) is retried rather than treated as lost access.
+      if (ticket.status === 404) return this.set({ status: "denied" });
       return this.retry(null);
     }
 

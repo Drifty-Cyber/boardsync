@@ -10,7 +10,10 @@ import { byPosThenId, readBoard } from "../../src/board-schema.js";
 
 const JITTER = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
+/** Same as web/src/lib/board/keys.ts, including the equal-neighbour guard. */
 export function keyBetween(before: string | null, after: string | null): string {
+  // Two concurrent inserts can land on the same key; there is nothing strictly between them.
+  if (before !== null && after !== null && before >= after) after = null;
   const base = generateKeyBetween(before, after);
   const jittered = base + JITTER[Math.floor(Math.random() * JITTER.length)]! + JITTER[Math.floor(Math.random() * JITTER.length)]!;
   return (before === null || jittered > before) && (after === null || jittered < after) ? jittered : base;

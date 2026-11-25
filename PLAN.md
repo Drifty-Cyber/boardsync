@@ -96,5 +96,5 @@ Incoming updates are merged and appended to `board_doc_updates` in short batches
 - [x] M1: workspaces, boards, members, roles and policies, real-time tickets (comment and activity endpoints landed here too)
 - [x] M2: real-time server: ticket auth, rooms, Yjs sync, persistence and snapshots, rate limits, revocation; multi-client concurrency tests
 - [x] M3: web app: auth, workspaces, board UI on Yjs with drag and drop, offline cache and reconnect (ADR 0008)
-- [ ] M4: presence and live cursors, comments, activity log
+- [x] M4: presence and live cursors, comments, activity log
 - [ ] M5: two-browser Playwright e2e, Docker Compose, README, security review

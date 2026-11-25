@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { IndexeddbPersistence } from "y-indexeddb";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
@@ -9,6 +9,10 @@ import { subtleButtonClass } from "@/components/ui";
 import { clearLocalBoard, localBoardName, rememberLocalBoard } from "@/lib/board/local-cache";
 import { addList, moveList } from "@/lib/board/ops";
 import { BoardConnection, type TicketResult } from "@/lib/realtime/connection";
+import { throttle } from "@/lib/realtime/presence";
+import { ActivityPanel } from "./activity-panel";
+import { CommentsPanel } from "./comments-panel";
+import { Avatar, CursorLayer, PresenceAvatars, usePeers, viewersByCard } from "./presence";
 import { ArchivedPanel } from "./archived-panel";
 import { CardDialog } from "./card-dialog";
 import { dropIndex, LIST_MIME } from "./drag";
@@ -44,6 +48,15 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
   const [showArchived, setShowArchived] = useState(false);
   const [newList, setNewList] = useState("");
   const [listDrop, setListDrop] = useState<number | null>(null);
+  const [showActivity, setShowActivity] = useState(false);
+  const [field, setField] = useState<"title" | "description" | null>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const peers = usePeers(awareness);
+  const viewers = useMemo(() => viewersByCard(peers), [peers]);
+  const [sendCursor] = useState(() =>
+    // About 15 updates a second keeps cursors smooth and well under the server limit (ADR 0007).
+    throttle((cursor: { x: number; y: number } | null) => awareness.setLocalStateField("cursor", cursor), 66),
+  );
 
   const state = useConnectionState(conn);
   const view = useBoardView(doc);
@@ -68,6 +81,7 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
       // Lost access: do not keep a readable copy of the board on this device.
       if (s.status === "denied" || s.status === "gone") void persistence.destroy().then(() => clearLocalBoard(name));
     });
+    awareness.setLocalState({ cursor: null, selection: { cardId: null, field: null } });
     conn.start();
 
     const online = () => conn.reconnectNow();
@@ -79,7 +93,12 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
       conn.stop();
       void persistence.destroy();
     };
-  }, [doc, conn, board.id, user.id]);
+  }, [doc, conn, awareness, board.id, user.id]);
+
+  // Tell others which card (and field) this tab has open.
+  useEffect(() => {
+    awareness.setLocalStateField("selection", { cardId: openCard, field: openCard ? field : null });
+  }, [awareness, openCard, field]);
 
   const role = state.role ?? board.my_role;
   const canEdit = role === "admin" || role === "editor";
@@ -98,8 +117,12 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
         </Link>
         <h1 className="text-lg font-semibold tracking-tight">{board.name}</h1>
         <StatusBadge state={state} />
+        <PresenceAvatars peers={peers} me={user} />
         {!canEdit && role && <span className="rounded-full bg-neutral-200 px-2 py-0.5 text-xs dark:bg-neutral-800">View only</span>}
         <div className="ml-auto flex gap-2">
+          <button type="button" className={subtleButtonClass} onClick={() => setShowActivity((v) => !v)} aria-expanded={showActivity}>
+            Activity
+          </button>
           <button type="button" className={subtleButtonClass} onClick={() => setShowArchived((v) => !v)} aria-expanded={showArchived}>
             Archived ({archivedCount})
           </button>
@@ -121,8 +144,16 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
         <p className="p-6 text-sm text-neutral-500">Loading board...</p>
       ) : (
         <div
-          className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4"
+          ref={boardRef}
+          className="relative flex min-h-0 flex-1 gap-3 overflow-x-auto p-4"
           data-testid="board"
+          onPointerMove={(e) => {
+            const el = boardRef.current;
+            if (!el || e.pointerType === "touch") return;
+            const rect = el.getBoundingClientRect();
+            sendCursor({ x: Math.round(e.clientX - rect.left + el.scrollLeft), y: Math.round(e.clientY - rect.top + el.scrollTop) });
+          }}
+          onPointerLeave={() => sendCursor(null)}
           onDragOver={(e) => {
             if (!canEdit || !e.dataTransfer.types.includes(LIST_MIME)) return;
             e.preventDefault();
@@ -140,10 +171,11 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
           {visibleLists.map((list, i) => (
             <div key={list.id} className="flex">
               {listDrop === i && <div className="mr-2 w-1 rounded bg-blue-500" />}
-              <ListColumn doc={doc} list={list} view={view} canEdit={canEdit} onOpenCard={setOpenCard} />
+              <ListColumn doc={doc} list={list} view={view} canEdit={canEdit} onOpenCard={setOpenCard} viewers={viewers} />
             </div>
           ))}
           {listDrop === visibleLists.length && <div className="w-1 rounded bg-blue-500" />}
+          <CursorLayer peers={peers} />
 
           {canEdit && (
             <form
@@ -172,8 +204,49 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
         </div>
       )}
 
+      {showActivity && (
+        <ActivityPanel
+          boardId={board.id}
+          conn={conn}
+          cardExists={(id) => view.cards.some((c) => c.id === id)}
+          onOpenCard={setOpenCard}
+          onClose={() => setShowActivity(false)}
+        />
+      )}
       {showArchived && <ArchivedPanel doc={doc} view={view} canEdit={canEdit} onOpenCard={setOpenCard} onClose={() => setShowArchived(false)} />}
-      {openCard && <CardDialog key={openCard} doc={doc} cardId={openCard} view={view} canEdit={canEdit} onClose={() => setOpenCard(null)} />}
+      {openCard && (
+        <CardDialog
+          key={openCard}
+          doc={doc}
+          cardId={openCard}
+          view={view}
+          canEdit={canEdit}
+          onFieldFocus={setField}
+          onClose={() => {
+            setOpenCard(null);
+            setField(null);
+          }}
+        >
+          <OthersHere peers={peers} cardId={openCard} me={user.id} />
+          <CommentsPanel boardId={board.id} cardId={openCard} conn={conn} me={user} canComment={canEdit} isAdmin={role === "admin"} />
+        </CardDialog>
+      )}
     </div>
+  );
+}
+
+/** "Grace is editing the description" inside the card dialog. */
+function OthersHere({ peers, cardId, me }: { peers: ReturnType<typeof usePeers>; cardId: string; me: number }) {
+  const here = peers.filter((p) => p.selection.cardId === cardId && p.user.id !== me);
+  if (here.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-1" aria-label="Also on this card">
+      {here.map((p) => (
+        <li key={p.clientId} className="flex items-center gap-2 text-xs text-neutral-500">
+          <Avatar user={p.user} size={20} />
+          {p.user.name} {p.selection.field ? `is editing the ${p.selection.field}` : "is viewing this card"}
+        </li>
+      ))}
+    </ul>
   );
 }

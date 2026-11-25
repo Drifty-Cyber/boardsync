@@ -143,6 +143,11 @@ describe("BoardConnection", () => {
     await tick();
     expect(denied.conn.current.status).toBe("denied");
 
+    const blocked = setup([{ ok: false, status: 403 }]);
+    blocked.conn.start();
+    await tick();
+    expect(blocked.conn.current.status).toBe("offline"); // retried, not treated as lost access
+
     const signedOut = setup([{ ok: false, status: 401 }]);
     signedOut.conn.start();
     await tick();

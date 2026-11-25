@@ -6,6 +6,7 @@ import { cardsOf, listText, type BoardView, type ListView } from "@/lib/board/mo
 import { addCard, moveCard, setListArchived } from "@/lib/board/ops";
 import { CollabText } from "./collab-text";
 import { CARD_MIME, dropIndex, LIST_MIME } from "./drag";
+import { Avatar } from "./presence";
 
 type Props = {
   doc: Y.Doc;
@@ -13,9 +14,10 @@ type Props = {
   view: BoardView;
   canEdit: boolean;
   onOpenCard: (id: string) => void;
+  viewers?: Map<string, Array<{ id: number; name: string; color: string }>>;
 };
 
-export function ListColumn({ doc, list, view, canEdit, onOpenCard }: Props) {
+export function ListColumn({ doc, list, view, canEdit, onOpenCard, viewers }: Props) {
   const cards = cardsOf(view, list.id);
   const [draft, setDraft] = useState("");
   const [drop, setDrop] = useState<number | null>(null);
@@ -80,7 +82,9 @@ export function ListColumn({ doc, list, view, canEdit, onOpenCard }: Props) {
       </header>
 
       <ol className="flex min-h-2 flex-col gap-2 overflow-y-auto">
-        {cards.map((card, i) => (
+        {cards.map((card, i) => {
+          const here = viewers?.get(card.id) ?? [];
+          return (
           <li key={card.id}>
             {drop === i && <div className="mb-2 h-1 rounded bg-blue-500" />}
             <button
@@ -92,13 +96,22 @@ export function ListColumn({ doc, list, view, canEdit, onOpenCard }: Props) {
                 e.dataTransfer.effectAllowed = "move";
               }}
               onClick={() => onOpenCard(card.id)}
-              className="w-full rounded-lg bg-white p-2.5 text-left text-sm shadow-sm ring-1 ring-black/5 hover:ring-blue-400 dark:bg-neutral-900"
+              className="relative w-full rounded-lg bg-white p-2.5 pr-8 text-left text-sm shadow-sm ring-1 ring-black/5 hover:ring-blue-400 dark:bg-neutral-900"
+              style={here[0] ? { boxShadow: `0 0 0 2px ${here[0].color}` } : undefined}
             >
               <span className="break-words whitespace-pre-wrap">{card.title || "Untitled"}</span>
               {card.description && <span className="mt-1 block text-xs text-neutral-500">Has description</span>}
+              {here.length > 0 && (
+                <span className="absolute top-1.5 right-1.5 flex -space-x-1" aria-label={`Open by ${here.map((u) => u.name).join(", ")}`}>
+                  {here.slice(0, 3).map((u) => (
+                    <Avatar key={u.id} user={u} size={18} />
+                  ))}
+                </span>
+              )}
             </button>
           </li>
-        ))}
+          );
+        })}
         {drop === cards.length && <li className="h-1 rounded bg-blue-500" />}
       </ol>
 

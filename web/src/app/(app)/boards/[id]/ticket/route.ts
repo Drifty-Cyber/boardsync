@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { call, type Ticket } from "@/lib/api";
+import { sameOrigin } from "@/lib/proxy";
 import { isUuid } from "@/lib/safe-path";
 import { readSession } from "@/lib/session";
 
@@ -11,7 +12,7 @@ import { readSession } from "@/lib/session";
 export async function POST(request: NextRequest, ctx: RouteContext<"/boards/[id]/ticket">) {
   const { id } = await ctx.params;
   // Belt and braces with SameSite=Lax: refuse cross-site posts outright.
-  if (request.headers.get("origin") !== request.nextUrl.origin || !isUuid(id)) {
+  if (!sameOrigin(request) || !isUuid(id)) {
     return NextResponse.json({ message: "Forbidden." }, { status: 403 });
   }
 
