@@ -1,4 +1,4 @@
-# Boardsync API image. One image, two roles (web, migrate), chosen by the
+# Boardsync API image. One image, three roles (web, scheduler, migrate), chosen by the
 # container command. See infra/docker-compose.yml.
 
 # --- Composer dependencies (no dev packages) ---------------------------------

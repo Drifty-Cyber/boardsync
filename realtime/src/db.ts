@@ -6,6 +6,15 @@ import type { CardView, ListView } from "./board-schema.js";
 export type TicketClaims = { userId: number; userName: string; role: "admin" | "editor" | "viewer" };
 
 /**
+ * Session settings for every connection: UTC (see Database.connect) and, on a
+ * shared database, Boardsync's own schema. The schema list is validated by
+ * loadConfig, so it is safe to place in the startup options.
+ */
+export function sessionOptions(searchPath: string | null): string {
+  return searchPath ? `-c timezone=UTC -c search_path=${searchPath}` : "-c timezone=UTC";
+}
+
+/**
  * Every query the real-time server runs lives here, so the surface it has on
  * the shared database (ADR 0002) is easy to review.
  */
@@ -17,8 +26,8 @@ export class Database {
    * every session must run in UTC or `now()` comparisons (ticket expiry) shift
    * by the server's offset.
    */
-  static connect(url: string, max = 10): Database {
-    return new Database(new pg.Pool({ connectionString: url, max, options: "-c timezone=UTC" }));
+  static connect(url: string, max = 10, searchPath: string | null = null): Database {
+    return new Database(new pg.Pool({ connectionString: url, max, options: sessionOptions(searchPath) }));
   }
 
   async close(): Promise<void> {

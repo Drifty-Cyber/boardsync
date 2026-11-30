@@ -4,7 +4,7 @@ import { NotifyListener } from "./notify.js";
 import { RealtimeServer } from "./server.js";
 
 const config = loadConfig();
-const db = Database.connect(config.databaseUrl);
+const db = Database.connect(config.databaseUrl, config.dbPoolMax, config.dbSearchPath);
 const server = new RealtimeServer(config, db);
 const listener = new NotifyListener(config.databaseUrl, server);
 

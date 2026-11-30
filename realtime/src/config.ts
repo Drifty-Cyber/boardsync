@@ -28,6 +28,10 @@ export type Config = {
   port: number;
   host: string;
   databaseUrl: string;
+  /** Schemas to use on a shared database (DB_SEARCH_PATH), or null for the server default. */
+  dbSearchPath: string | null;
+  /** Pooled connections; keep low on small shared databases. */
+  dbPoolMax: number;
   allowedOrigins: string[];
   limits: Limits;
   /** Debounce before buffered updates are written to the database. */
@@ -76,6 +80,16 @@ export function databaseUrlFromEnv(env: NodeJS.ProcessEnv): string {
   return `postgres://${user}${password}@${host}:${port}/${database}`;
 }
 
+/** Plain lowercase schema names only, since they end up in connection options. */
+export function searchPathFromEnv(value: string | undefined): string | null {
+  const trimmed = (value ?? "").replace(/\s+/g, "");
+  if (trimmed === "") return null;
+  if (!/^[a-z_][a-z0-9_]{0,62}(,[a-z_][a-z0-9_]{0,62})*$/.test(trimmed)) {
+    throw new Error(`DB_SEARCH_PATH must be comma separated lowercase schema names, got ${value}`);
+  }
+  return trimmed;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const origins = (env.ALLOWED_ORIGINS ?? "http://localhost:3000")
     .split(",")
@@ -93,6 +107,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: int(env.PORT, 4100),
     host: env.HOST ?? "127.0.0.1",
     databaseUrl: databaseUrlFromEnv(env),
+    dbSearchPath: searchPathFromEnv(env.DB_SEARCH_PATH),
+    dbPoolMax: Math.max(1, int(env.DB_POOL_MAX, 10)),
     allowedOrigins: origins,
     limits: defaultLimits,
     persistDebounceMs: int(env.PERSIST_DEBOUNCE_MS, 300),

@@ -65,6 +65,10 @@ Open <http://127.0.0.1:3000>, register, create a workspace and a board. To see c
 
 Lint: `cd api; vendor/bin/pint --test`, `cd realtime; npm run lint; npm run typecheck`, `cd web; npm run lint`.
 
+## Live demo hosting
+
+The free demo runs the API and the realtime server on Render's free tier and the web app on Vercel; see [docs/deploy-render-vercel.md](docs/deploy-render-vercel.md). Free Render services sleep after about 15 minutes without traffic, so the first load after a quiet spell can take about a minute while they wake. Open boards reconnect on their own.
+
 ## Deploy with Docker
 
 ```powershell
@@ -87,6 +91,9 @@ Caddy is the only service with public ports and gets certificates for `WEB_DOMAI
 | `TRUSTED_PROXIES` | api, realtime | Proxies whose `X-Forwarded-For` is believed for per-IP limits. Default: loopback for the API, none for realtime |
 | `TRUST_PROXY=1` | web | Set only when a proxy that overwrites `X-Forwarded-For` (such as Caddy) is in front |
 | `REALTIME_PUBLIC_URL` | web | Socket URL for browsers; its origin is the only extra host in the CSP `connect-src` |
+| `WEB_PROXY_SECRET` | api, web | Shared secret (32+ characters) that lets the web server report the browser's IP when it calls the API from shared egress addresses (Vercel) |
+| `DB_SEARCH_PATH` | api, realtime | Schema on a shared database (`boardsync`); the API creates it if missing and never drops anything |
+| `FRONTEND_URL` | api | The web app's origin; CORS allows only this |
 | `SANCTUM_TOKEN_EXPIRATION_MINUTES` | api | Session lifetime (7 days by default) |
 
 The security review and the risks still open are in [docs/adr/0009-security-review.md](docs/adr/0009-security-review.md).

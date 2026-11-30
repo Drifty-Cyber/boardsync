@@ -15,3 +15,19 @@ export function clientIpFrom(forwardedFor: string | null, trustProxy: boolean): 
   const last = forwardedFor.split(",").at(-1)?.trim() ?? "";
   return isIP(last) ? last : null;
 }
+
+/**
+ * Headers that tell the API which browser a request is for.
+ *
+ * With WEB_PROXY_SECRET (32+ characters, hosted deployments where this server
+ * calls the API from shared egress addresses), the address goes in a header
+ * the API believes only next to the matching secret. Without it, plain
+ * X-Forwarded-For, which the API believes only from TRUSTED_PROXIES.
+ */
+export function clientIpHeaders(ip: string | null, secret: string | undefined): Record<string, string> {
+  if (!ip || !isIP(ip)) return {};
+  if (secret && secret.length >= 32) {
+    return { "X-Boardsync-Proxy-Secret": secret, "X-Boardsync-Client-Ip": ip };
+  }
+  return { "X-Forwarded-For": ip };
+}

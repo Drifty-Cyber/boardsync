@@ -1,4 +1,5 @@
 import "server-only";
+import { clientIpHeaders } from "./client-ip";
 
 /**
  * Server-side API client. The session token comes from the httpOnly cookie on
@@ -58,8 +59,8 @@ export async function call<T>(
 ): Promise<Result<T>> {
   const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
-  // The API trusts this header only from this server (TrustProxies), so rate limits stay per client.
-  if (clientIp) headers["X-Forwarded-For"] = clientIp;
+  // Rate limits stay per browser: see clientIpHeaders.
+  Object.assign(headers, clientIpHeaders(clientIp ?? null, process.env.WEB_PROXY_SECRET));
 
   let response: Response;
   try {

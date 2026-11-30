@@ -16,6 +16,10 @@ case "$role" in
     cache
     exec frankenphp php-server --root /app/public --listen :8000
     ;;
+  scheduler)
+    cache
+    exec php artisan schedule:work
+    ;;
   migrate)
     cache
     exec php artisan migrate --force --no-interaction

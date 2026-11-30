@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\ClientIpFromWeb;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -14,6 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // First, so rate limiters and logs see the browser address the web server vouched for.
+        $middleware->prepend(ClientIpFromWeb::class);
         $middleware->append(SecurityHeaders::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

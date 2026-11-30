@@ -26,6 +26,8 @@ x-api: &api
     DB_USERNAME: boardsync
     DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in infra/.env}
     CACHE_STORE: database
+    MAIL_MAILER: log
+    FRONTEND_URL: https://${WEB_DOMAIN}
     SESSION_DRIVER: array
     QUEUE_CONNECTION: sync
     # Only the web container may report the browser's address.
@@ -72,6 +74,15 @@ services:
   api:
     <<: *api
     command: ["web"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  scheduler:
+    <<: *api
+    command: ["scheduler"]
+    healthcheck:
+      disable: true
     depends_on:
       migrate:
         condition: service_completed_successfully
