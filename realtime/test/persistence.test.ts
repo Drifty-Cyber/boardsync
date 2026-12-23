@@ -122,6 +122,30 @@ describe("persistence and snapshots", () => {
     expect(row.rows).toEqual([{ board_id: victimBoard, title: "Victim" }]);
   });
 
+  it("waits for a board that is being deleted before touching its rows, so the two cannot deadlock", async () => {
+    const list = { id: randomUUID(), title: "Todo", pos: "a0", archived: false };
+    await db.project(board, [list], []);
+
+    const deleting = await db.pool.connect();
+    let write: Promise<void>;
+    try {
+      // A delete locks the board first, then the rows that hang off it.
+      await deleting.query("BEGIN");
+      await deleting.query(`SELECT 1 FROM ${table("boards")} WHERE id = $1 FOR UPDATE`, [board]);
+      write = db.project(board, [{ ...list, title: "Renamed" }], []);
+      await waitForAsync(async () => {
+        const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR KEY SHARE%'");
+        return rows.length > 0 ? rows : null;
+      }, 3000, "the write to wait");
+      // NOWAIT fails if the waiting write already holds the list row.
+      await deleting.query(`SELECT 1 FROM ${table("board_lists")} WHERE board_id = $1 FOR UPDATE NOWAIT`, [board]);
+    } finally {
+      await deleting.query("ROLLBACK");
+      deleting.release();
+    }
+    await write;
+  });
+
   it("records activity attributed to the authenticated user and coalesces typing", async () => {
     const a = await join();
     const todo = addList(a.doc, "Todo");

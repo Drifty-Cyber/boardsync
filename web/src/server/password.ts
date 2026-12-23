@@ -26,7 +26,9 @@ let dummy: Promise<string> | undefined;
  */
 export async function verifyPassword(password: string, stored: string | undefined): Promise<boolean> {
   dummy ??= hashPassword(randomBytes(16).toString("hex"));
-  const [scheme, N, r, p, salt, key] = (stored ?? (await dummy)).split("$");
+  // Awaited for known accounts too, or the first sign-in on a new instance would tell them apart.
+  const fallback = await dummy;
+  const [scheme, N, r, p, salt, key] = (stored ?? fallback).split("$");
   if (scheme !== "scrypt" || !salt || !key) return false;
   const actual = await derive(password, Buffer.from(salt, "base64url"), { N: Number(N), r: Number(r), p: Number(p) });
   const expected = Buffer.from(key, "base64url");

@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { isUniqueViolation, pool, t } from "./db";
+import { isUniqueViolation, pool, t, transaction } from "./db";
+import { accessChanged } from "./events";
 import { type ApiRequest, type ApiResponse, type Context, invalid, unauthenticated } from "./http";
 import { hashPassword, passwordProblems, verifyPassword } from "./password";
 import { enforce, limits } from "./rate-limit";
@@ -101,9 +102,20 @@ export async function login(req: ApiRequest): Promise<ApiResponse> {
   return startSession(user, data.device_name, 200);
 }
 
+/**
+ * Ends this session. Sockets do not know which session opened them, so all of
+ * the user's sockets are closed; devices still signed in reconnect by themselves.
+ */
 export async function logout({ user }: Context): Promise<ApiResponse> {
-  await pool().query(`DELETE FROM ${t.sessions} WHERE id = $1 AND user_id = $2`, [user.sessionId, user.id]);
-  return { status: 204 };
+  return transaction(async (tx) => {
+    await tx.query(`DELETE FROM ${t.sessions} WHERE id = $1 AND user_id = $2`, [user.sessionId, user.id]);
+    const { rows } = await tx.query<{ id: string }>(
+      `SELECT b.id FROM ${t.boards} b JOIN ${t.workspace_members} m ON m.workspace_id = b.workspace_id WHERE m.user_id = $1`,
+      [user.id],
+    );
+    await accessChanged(tx, rows.map((r) => r.id), user.id);
+    return { status: 204 };
+  });
 }
 
 export async function me({ user }: Context): Promise<ApiResponse> {

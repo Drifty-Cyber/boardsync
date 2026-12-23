@@ -60,6 +60,7 @@ Reviewing revocation turned up a gap that also exists in the Laravel version: a 
 
 - every access change deletes that person's unused tickets in the same transaction;
 - issuing a ticket takes a share lock on the workspace row and access changes take a conflicting one, so neither can miss the other;
+- signing out also closes that person's sockets and withdraws their tickets, so a stolen session loses its live connection too (their other devices reconnect by themselves);
 - the realtime server re-checks for revocations that arrive while a socket is still being set up.
 
 ### Scheduled clean-up

@@ -28,12 +28,21 @@ export type Board = {
  * or boards take "NO KEY UPDATE", ticket issuing takes "SHARE", so a ticket is
  * never handed out from a role that is being taken away at that moment. Always
  * taken before a board's data is read, and always the workspace row, so there
- * is a single lock order and no deadlock.
+ * is a single lock order and no deadlock. Only the caller's own workspaces are
+ * locked, so outsiders cannot make anyone wait.
  */
 export type Lock = "NO KEY UPDATE" | "SHARE";
 
+async function lockWorkspace(db: Db, userId: number, workspace: string, id: number | string, lock: Lock): Promise<void> {
+  await db.query(
+    `SELECT 1 FROM ${t.workspaces} w WHERE w.id = ${workspace}
+       AND EXISTS (SELECT 1 FROM ${t.workspace_members} m WHERE m.workspace_id = w.id AND m.user_id = $2) FOR ${lock} OF w`,
+    [id, userId],
+  );
+}
+
 export async function requireWorkspace(db: Db, userId: number, workspaceId: number, allowed?: WorkspaceRole[], lock?: Lock): Promise<Workspace> {
-  if (lock) await db.query(`SELECT 1 FROM ${t.workspaces} WHERE id = $1 FOR ${lock}`, [workspaceId]);
+  if (lock) await lockWorkspace(db, userId, "$1::bigint", workspaceId, lock);
   const { rows } = await db.query<Workspace>(
     `SELECT w.id, w.name, m.role FROM ${t.workspaces} w
      JOIN ${t.workspace_members} m ON m.workspace_id = w.id AND m.user_id = $2 WHERE w.id = $1`,
@@ -63,9 +72,7 @@ const BOARDS = `SELECT b.id, b.name, b.visibility, b.archived_at, b.created_at, 
   LEFT JOIN ${t.board_members} bm ON bm.board_id = b.id AND bm.user_id = $1`;
 
 export async function requireBoard(db: Db, userId: number, boardId: string, needed: BoardRole = "viewer", lock?: Lock): Promise<Board> {
-  if (lock) {
-    await db.query(`SELECT 1 FROM ${t.workspaces} WHERE id = (SELECT workspace_id FROM ${t.boards} WHERE id = $1) FOR ${lock}`, [boardId]);
-  }
+  if (lock) await lockWorkspace(db, userId, `(SELECT workspace_id FROM ${t.boards} WHERE id = $1)`, boardId, lock);
   const { rows } = await db.query<Omit<Board, "role"> & { role: BoardRole | null }>(`${BOARDS} WHERE b.id = $2`, [userId, boardId]);
   const board = rows[0];
   if (!board?.role) throw notFound();

@@ -19,6 +19,8 @@ const read = (file) => readFileSync(new URL(file, DIR), "utf8").replaceAll("\r\n
  */
 export async function migrate(client, schema) {
   const s = schemaName(schema);
+  const { rows: encoding } = await client.query("SHOW server_encoding");
+  if (encoding[0].server_encoding !== "UTF8") throw new Error("The database must use UTF8 encoding, or emoji and many languages cannot be stored.");
   const applied = [];
   await client.query("BEGIN");
   try {

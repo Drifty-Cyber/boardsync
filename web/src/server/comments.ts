@@ -37,7 +37,7 @@ export async function index(c: Context): Promise<ApiResponse> {
 
 export async function store(c: Context): Promise<ApiResponse> {
   return transaction(async (tx) => {
-    const board = await requireBoard(tx, c.user.id, boardId(c), "editor");
+    const board = await requireBoard(tx, c.user.id, boardId(c), "editor", "SHARE");
     const card = c.params[1]!;
     const title = await requireCard(tx, board.id, card);
     const { body } = validate(c.body, { body: string({ max: 5000 }) });
@@ -54,7 +54,7 @@ export async function store(c: Context): Promise<ApiResponse> {
 /** Authors delete their own while they can still edit; board admins delete any. */
 export async function destroy(c: Context): Promise<ApiResponse> {
   return transaction(async (tx) => {
-    const board = await requireBoard(tx, c.user.id, boardId(c));
+    const board = await requireBoard(tx, c.user.id, boardId(c), "viewer", "SHARE");
     // Scoped to this board, so ids cannot be probed or deleted across boards.
     const { rows } = await tx.query<{ id: number; user_id: number | null; card_id: string }>(
       `SELECT id, user_id, card_id FROM ${t.comments} WHERE id = $1 AND board_id = $2 AND deleted_at IS NULL FOR UPDATE`,

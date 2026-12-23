@@ -94,6 +94,15 @@ export class Database {
   }
 
   /**
+   * Taken first in every multi-statement write. Deleting a board locks its row
+   * and then its lists and cards; writing those first and needing the board
+   * afterwards (foreign keys) would deadlock with that.
+   */
+  private async holdBoard(client: pg.PoolClient, boardId: string): Promise<void> {
+    await client.query(`SELECT 1 FROM ${this.t.boards} WHERE id = $1 FOR KEY SHARE`, [boardId]);
+  }
+
+  /**
    * Replaces the log with one compacted state in a single transaction, keeps a
    * point-in-time copy, and prunes old copies. Rows appended after `state` was
    * encoded survive, because only ids up to the current maximum are deleted and
@@ -103,6 +112,7 @@ export class Database {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await this.holdBoard(client, boardId);
       const max = await client.query<{ max: string | null }>(
         `SELECT max(id) AS max FROM ${this.t.board_doc_updates} WHERE board_id = $1`,
         [boardId],
@@ -141,6 +151,7 @@ export class Database {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await this.holdBoard(client, boardId);
       await client.query(`DELETE FROM ${this.t.board_lists} WHERE board_id = $1 AND NOT (id = ANY($2::uuid[]))`, [
         boardId,
         lists.map((l) => l.id),

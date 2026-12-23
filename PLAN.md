@@ -108,4 +108,4 @@ The Laravel API moves into `web/`, with Postgres on Supabase. `realtime/` stays 
 - [x] N1: schema, migration runner, data layer, registration, login, logout, sessions, workspaces, members, roles
 - [x] N2: boards, board members, comments, activity, tickets, NOTIFY signalling, scheduled clean-up
 - [x] N3: `web/` on the in-app backend, realtime and e2e tests without Laravel, Docker Compose
-- [ ] N4: CI, README, deploy guide, security review, pull request
+- [x] N4: CI, README, deploy guide, security review, pull request

@@ -10,6 +10,7 @@ import {
   createBoard,
   createUser,
   createWorkspace,
+  eventsDuring,
   type TestBoard,
   type TestUser,
 } from "../support/api";
@@ -260,4 +261,42 @@ describe("withdrawing tickets", () => {
     // Without this the test could pass because no request ever got in first.
     expect(issued).toBeGreaterThan(0);
   });
+});
+
+describe("signing out", () => {
+  it("closes the person's sockets and withdraws their tickets, but not anyone else's", async () => {
+    const board = await createBoard();
+    const person = await addToWorkspace(board.workspace);
+    await tickets(board, person, board.workspace.owner);
+
+    const events = await eventsDuring(async () => expect((await api("POST", "/auth/logout", { as: person })).status).toBe(204));
+
+    expect(events).toEqual([{ type: "access_changed", board_id: board.id, user_id: person.id }]);
+    expect(await unused(person)).toBe(0);
+    expect(await unused(board.workspace.owner)).toBe(1);
+  });
+
+  it("leaves no usable ticket when one is issued at the same moment", async () => {
+    for (let i = 0; i < 15; i++) {
+      const board = await createBoard();
+      const person = await addToWorkspace(board.workspace);
+      await Promise.all([issue(board, person), issue(board, person), api("POST", "/auth/logout", { as: person })]);
+      expect(await unused(person)).toBe(0);
+    }
+  });
+});
+
+it("does not let an outsider's request wait on someone else's workspace", async () => {
+  const board = await createBoard();
+  const outsider = await createUser();
+  const client = await pool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT 1 FROM ${t.workspaces} WHERE id = $1 FOR UPDATE`, [board.workspace.id]);
+    expect((await api("PATCH", `/workspaces/${board.workspace.id}`, { as: outsider, body: { name: "x" } })).status).toBe(404);
+    expect((await api("DELETE", `/boards/${board.id}`, { as: outsider })).status).toBe(404);
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
 });

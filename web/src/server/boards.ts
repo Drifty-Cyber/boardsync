@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { type Board, presentBoard, requireBoard, requireWorkspace } from "./access";
 import { type Db, pool, t, transaction } from "./db";
 import { accessChanged, notify, recordActivity } from "./events";
-import { type ApiResponse, type Context, HttpError, invalid, notFound } from "./http";
+import { type ApiResponse, type Context, HttpError, invalid, notFound, unauthenticated } from "./http";
 import { boolean, email, oneOf, optional, string, validate } from "./validate";
 
 const name = string({ max: 80 });
@@ -154,6 +154,9 @@ function ticketSeconds(): number {
 /** Issues a single-use ticket the realtime server consumes on upgrade (ADR 0004). */
 export async function issueTicket(c: Context): Promise<ApiResponse> {
   return transaction(async (tx) => {
+    // Holding the session row makes a sign-out at the same moment wait, then withdraw this ticket.
+    const session = await tx.query(`SELECT 1 FROM ${t.sessions} WHERE id = $1 FOR SHARE`, [c.user.sessionId]);
+    if (session.rows.length === 0) throw unauthenticated();
     // SHARE waits for a removal in progress, and makes later removals wait and then withdraw this ticket.
     const board = await requireBoard(tx, c.user.id, boardId(c), "viewer", "SHARE");
     // Archived boards stay readable but nobody can change them.
