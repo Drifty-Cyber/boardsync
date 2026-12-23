@@ -8,21 +8,22 @@ The portfolio goal is to show senior-level handling of concurrent editing, offli
 
 | Layer | Choice |
 |---|---|
-| API | Laravel 13, PHP 8.4, PostgreSQL |
+| API | Next.js 16 route handlers and server modules in `web/src/server` (ADR 0010); the original Laravel 13 API is still in `api/` |
+| Database | PostgreSQL 17, hosted on Supabase, schema `boardsync` |
 | Real-time | Node 24 + TypeScript WebSocket server speaking the Yjs sync and awareness protocols (ADR 0002) |
 | Shared state | Yjs CRDT document per board, fractional index keys for ordering (ADR 0003) |
 | API to real-time signalling | PostgreSQL `LISTEN/NOTIFY` (ADR 0005) |
 | Web | Next.js 16, TypeScript, Yjs client, IndexedDB offline cache |
 | Infra | Docker Compose locally, GitHub Actions CI |
-| Testing | Pest (API), Vitest (real-time server and web), Playwright (two-browser e2e) |
+| Testing | Vitest against real Postgres (API and real-time server), Vitest (web), Playwright (two-browser e2e) |
 
 Repo layout (monorepo):
 
 ```
 Boardsync/
-  api/        Laravel API: auth, workspaces, boards, members, comments, activity, tickets
+  api/        the original Laravel API, replaced by web/src/server
   realtime/   Node WebSocket server: Yjs rooms, auth, rate limits, persistence
-  web/        Next.js app: board UI, presence, offline cache
+  web/        Next.js app: board UI, presence, offline cache, and the API and database schema
   infra/      docker compose
   docs/       ADRs
 ```
@@ -98,3 +99,13 @@ Incoming updates are merged and appended to `board_doc_updates` in short batches
 - [x] M3: web app: auth, workspaces, board UI on Yjs with drag and drop, offline cache and reconnect (ADR 0008)
 - [x] M4: presence and live cursors, comments, activity log
 - [x] M5: two-browser Playwright e2e, Docker Compose, README, security review
+
+## Moving the API into Next.js (branch `feat/nextjs-api`, ADR 0010)
+
+The Laravel API moves into `web/`, with Postgres on Supabase. `realtime/` stays a separate Node service. `api/` stays in the repo, working, until the user decides what to do with it.
+
+- [x] N0: ADR for data access, migrations, auth, pooling and signalling
+- [ ] N1: schema, migration runner, data layer, registration, login, logout, sessions, workspaces, members, roles
+- [ ] N2: boards, board members, comments, activity, tickets, NOTIFY signalling, scheduled clean-up
+- [ ] N3: `web/` on the in-app backend, realtime and e2e tests without Laravel, Docker Compose
+- [ ] N4: CI, README, deploy guide, security review, pull request
