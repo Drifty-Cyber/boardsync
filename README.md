@@ -4,70 +4,61 @@ A real-time collaborative kanban board. Teams work in workspaces and boards with
 
 | Part | What it is |
 | --- | --- |
-| `api/` | Laravel 13 (PHP 8.4) API: accounts, workspaces, boards, members and roles, comments, activity, single-use socket tickets |
+| `web/` | Next.js 16 app: the board UI, presence, offline cache in IndexedDB, and the whole API (`src/server`): accounts, workspaces, boards, members and roles, comments, activity, single-use socket tickets. Also owns the database schema (`db/`) |
 | `realtime/` | Node 24 + TypeScript WebSocket server: one Yjs document per board, ticket auth, rate limits, persistence and snapshots |
-| `web/` | Next.js 16 app: the board UI, presence, offline cache in IndexedDB |
+| `api/` | The original Laravel 13 API, replaced by `web/src/server` ([ADR 0010](docs/adr/0010-api-in-nextjs-on-supabase.md)). Nothing uses it any more |
 | `infra/` | Docker Compose with Caddy for HTTPS |
 | `docs/adr/` | Why things are built the way they are (start with 0003 for conflict resolution) |
 
 ```
-browser ──HTTPS──> web (Next.js) ──HTTP──> api (Laravel) ──> Postgres
+browser ──HTTPS──> web (Next.js pages + API) ──> Postgres (Supabase)
    │                                              │ NOTIFY
-   └──WSS + ticket──> realtime (Node, Yjs) <──LISTEN┘──> Postgres
+   └──WSS + ticket──> realtime (Node, Yjs) <──────┘ LISTEN
 ```
 
-The browser never holds the API token: it lives in an httpOnly cookie and the web server calls the API. To open a board socket, the browser asks the web server for a ticket that is used once and expires after 60 seconds, then presents it to the realtime server.
+The browser never holds the session token: it lives in an httpOnly cookie that scripts cannot read. To open a board socket, the browser asks the web server for a ticket that is used once and expires after 60 seconds, then presents it to the realtime server.
+
+The API is also served at `/api/v1` for clients that send a bearer token. Every endpoint is listed in one table, [web/src/server/router.ts](web/src/server/router.ts).
 
 ## Run it locally
 
-You need PHP 8.4 with `pdo_pgsql` (Laravel Herd on Windows works), Composer, Node 24 and PostgreSQL 17 on `127.0.0.1:5432`.
+You need Node 24 and PostgreSQL 17 on `127.0.0.1:5432`.
 
-1. Create the databases. Each part uses only these:
-
-   ```powershell
-   psql -U postgres -c "CREATE DATABASE boardsync" -c "CREATE DATABASE boardsync_test"
-   ```
-
-2. API on port 8000:
+1. Create the databases:
 
    ```powershell
-   cd api; composer install; Copy-Item .env.example .env; php artisan key:generate; php artisan migrate
+   psql -U postgres -c "CREATE DATABASE boardsync_next ENCODING 'UTF8' TEMPLATE template0" -c "CREATE DATABASE boardsync_next_test ENCODING 'UTF8' TEMPLATE template0"
    ```
+
+2. Web app and API on port 3000. The defaults in `.env.example` suit a local Postgres without a password:
 
    ```powershell
-   php artisan serve --port=8000
+   cd web; npm install; Copy-Item .env.example .env.local; npm run db:migrate; npm run dev
    ```
 
-   Optional demo data: `php artisan db:seed --class=DemoSeeder` creates two users and a board. It writes their random passwords to `api/storage/app/private/demo-credentials.txt`, which is gitignored. It refuses to run in production.
-
-3. Realtime server on port 4100. Copy `.env.example` to `.env` and set `ALLOWED_ORIGINS` to the web app's origin (`http://127.0.0.1:3000`):
+3. In another terminal, the realtime server on port 4100:
 
    ```powershell
    cd realtime; npm install; Copy-Item .env.example .env; npm run dev
    ```
 
-4. Web app on port 3000. The defaults in `.env.example` point at the two servers above:
-
-   ```powershell
-   cd web; npm install; Copy-Item .env.example .env.local; npm run dev
-   ```
-
-Open <http://127.0.0.1:3000>, register, create a workspace and a board. To see collaboration, sign in as a second user in another browser profile, or in a private window, after adding them to the workspace.
+Open <http://localhost:3000>, register, create a workspace and a board. To see collaboration, sign in as a second user in another browser profile, or in a private window, after adding them to the workspace.
 
 ## Tests
 
 | Command | What it covers |
 | --- | --- |
-| `cd api; php artisan test` | Auth, rate limits, roles and policies on every endpoint, tickets, NOTIFY events, comments, activity (uses `boardsync_test`) |
-| `cd realtime; npm test` | Ticket auth, origin checks, multi-client concurrency (random concurrent edits converge), offline merge, rate limits, presence spoofing, persistence and snapshots (uses `boardsync_test`, migrated by the API tests) |
-| `cd web; npm test` | Board model and ordering keys, text diffing, reconnect logic, presence validation, same-origin and CSP rules |
-| `cd web; npm run test:e2e` | Two real Chromium browsers against all three services: live edits, presence, comments, concurrent typing, mouse drag and drop, offline then reconnect, revocation, CSP enforcement, outsider blocked. Starts its own servers on ports 8474, 4474 and 3474 and recreates the `boardsync_e2e` database each run. First run: `npx playwright install chromium` |
+| `cd web; npm test` | The API against real Postgres: sign-in, rate limits, roles on every endpoint, tickets, NOTIFY events, comments, activity, migrations and Supabase lockdown. Also the board model, reconnect logic, presence validation, same-origin and CSP rules |
+| `cd realtime; npm test` | Ticket auth, origin checks, revocation, multi-client concurrency (random concurrent edits converge), offline merge, rate limits, presence spoofing, persistence and snapshots |
+| `cd web; npm run test:e2e` | Two real Chromium browsers against both services: live edits, presence, comments, concurrent typing, mouse drag and drop, offline then reconnect, revocation, CSP enforcement, outsider blocked. Starts its own servers on ports 3474 and 4474. First run: `npx playwright install chromium` |
 
-Lint: `cd api; vendor/bin/pint --test`, `cd realtime; npm run lint; npm run typecheck`, `cd web; npm run lint`.
+All of them use the database `boardsync_next_test`, each in a schema of its own that is rebuilt every run. They refuse a database whose name does not end in `_test`. Set `TEST_DATABASE_URL` (or `E2E_DATABASE_URL`) to use another server.
 
-## Live demo hosting
+Lint and types: `npm run lint; npm run typecheck` in `web` and in `realtime`. The Laravel tests still run with `cd api; php artisan test`.
 
-The free demo runs the API and the realtime server on Render's free tier and the web app on Vercel; see [docs/deploy-render-vercel.md](docs/deploy-render-vercel.md). Free Render services sleep after about 15 minutes without traffic, so the first load after a quiet spell can take about a minute while they wake. Open boards reconnect on their own.
+## Hosting
+
+The web app and API run on Vercel, Postgres on Supabase, and the realtime server on any host that keeps a Node process running, such as Render. Step by step: [docs/deploy-vercel-supabase.md](docs/deploy-vercel-supabase.md).
 
 ## Deploy with Docker
 
@@ -75,25 +66,27 @@ The free demo runs the API and the realtime server on Render's free tier and the
 Copy-Item infra/.env.example infra/.env
 ```
 
-Fill in the domains, `APP_KEY` and `DB_PASSWORD` (the file says how to generate each), then:
+Fill in the domains and `DB_PASSWORD` (the file says how to generate it), then:
 
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file infra/.env up -d --build
 ```
 
-Caddy is the only service with public ports and gets certificates for `WEB_DOMAIN` and `WS_DOMAIN`. The API has no public address. A one-shot `migrate` container runs migrations before the API and the realtime server start.
+Caddy is the only service with public ports and gets certificates for `WEB_DOMAIN` and `WS_DOMAIN`. A one-shot `migrate` container runs migrations before the web app and the realtime server start, and a small `prune` container removes expired rows every hour.
 
 ## Configuration that matters for security
 
 | Setting | Where | Meaning |
 | --- | --- | --- |
+| `DATABASE_URL` | web, realtime | Postgres connection. On Supabase: transaction pooler for web, session pooler for realtime |
+| `DATABASE_SSL_CA`, `DATABASE_SSL` | web, realtime | TLS to a remote database is always verified; this is the CA to verify against. `disable` is only for a private network |
+| `DB_SCHEMA` | web, realtime | Schema that holds every table (`boardsync`). `web` refuses `public`, which Supabase's Data API serves |
 | `ALLOWED_ORIGINS` | realtime | Exact web origins allowed to open sockets |
-| `TRUSTED_PROXIES` | api, realtime | Proxies whose `X-Forwarded-For` is believed for per-IP limits. Default: loopback for the API, none for realtime |
-| `TRUST_PROXY=1` | web | Set only when a proxy that overwrites `X-Forwarded-For` (such as Caddy) is in front |
+| `TRUSTED_PROXIES` | realtime | Proxies whose `X-Forwarded-For` is believed for per-IP limits. None by default |
+| `TRUST_PROXY=1` | web | Set only when a proxy that overwrites `X-Forwarded-For` (such as Caddy) is in front. Vercel is recognised by itself |
 | `REALTIME_PUBLIC_URL` | web | Socket URL for browsers; its origin is the only extra host in the CSP `connect-src` |
-| `WEB_PROXY_SECRET` | api, web | Shared secret (32+ characters) that lets the web server report the browser's IP when it calls the API from shared egress addresses (Vercel) |
-| `DB_SEARCH_PATH` | api, realtime | Schema on a shared database (`boardsync`); the API creates it if missing and never drops anything |
-| `FRONTEND_URL` | api | The web app's origin; CORS allows only this |
-| `SANCTUM_TOKEN_EXPIRATION_MINUTES` | api | Session lifetime (7 days by default) |
+| `SESSION_TTL_MINUTES` | web | Session lifetime (7 days by default) |
 
-The security review and the risks still open are in [docs/adr/0009-security-review.md](docs/adr/0009-security-review.md).
+Every variable is explained in [web/.env.example](web/.env.example) and [realtime/.env.example](realtime/.env.example).
+
+The security review and the risks still open are in [ADR 0009](docs/adr/0009-security-review.md) and [ADR 0010](docs/adr/0010-api-in-nextjs-on-supabase.md).

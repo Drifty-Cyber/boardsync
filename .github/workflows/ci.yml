@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 jobs:
+  # The original Laravel API, kept until its replacement in web/ is accepted.
   api:
     runs-on: ubuntu-latest
     defaults:
@@ -47,52 +48,51 @@ jobs:
 
   realtime:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: realtime
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: boardsync_test
+          POSTGRES_DB: boardsync_next_test
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DB_CONNECTION: pgsql
-      DB_HOST: 127.0.0.1
-      DB_PORT: 5432
-      DB_DATABASE: boardsync_test
-      DB_USERNAME: postgres
-      DB_PASSWORD: postgres
-      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardsync_test
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardsync_next_test
     steps:
       - uses: actions/checkout@v4
-      # The schema is owned by Laravel, so migrate with it first.
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.4"
-          extensions: pdo_pgsql
-          coverage: none
-      - run: composer install --no-interaction --prefer-dist --no-progress
-        working-directory: api
-      - run: cp .env.example .env && php artisan key:generate && php artisan migrate --force
-        working-directory: api
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: realtime/package-lock.json
-      - run: npm ci && npm audit --omit=dev --audit-level=high
-        working-directory: realtime
+      - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm run lint && npm run typecheck && npm test && npm run build
-        working-directory: realtime
 
   web:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: boardsync_next_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardsync_next_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,10 +101,15 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - run: npm audit --omit=dev --audit-level=high
-      - run: npm run lint
+      - run: npm audit --audit-level=high
+      - run: npm run lint && npm run typecheck
       - run: npm test
+      # No database settings here on purpose: the build must not need them.
       - run: npm run build
+      # The command deploys use, twice, because every deploy runs it.
+      - run: node db/cli.mjs migrate && node db/cli.mjs migrate && node db/cli.mjs prune
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardsync_next_test
 
   e2e:
     runs-on: ubuntu-latest
@@ -114,25 +119,15 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: boardsync_e2e
+          POSTGRES_DB: boardsync_next_test
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DB_PASSWORD: postgres
-      E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardsync_e2e
+      E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardsync_next_test
     steps:
       - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.4"
-          extensions: pdo_pgsql
-          coverage: none
-      - run: composer install --no-interaction --prefer-dist --no-progress
-        working-directory: api
-      - run: cp .env.example .env && php artisan key:generate
-        working-directory: api
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -147,3 +142,24 @@ jobs:
         with:
           name: playwright-report
           path: web/playwright-report
+
+  # Builds the images and starts the stack, so Compose and the Dockerfiles cannot rot unnoticed.
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start everything except Caddy
+        run: |
+          { echo "WEB_DOMAIN=web.localhost"; echo "WS_DOMAIN=ws.localhost"; echo "ACME_EMAIL=ci@example.com"; echo "DB_PASSWORD=$(openssl rand -hex 24)"; } > infra/.env
+          docker compose -f infra/docker-compose.yml --env-file infra/.env up -d --build web realtime prune
+      - name: Sign up through the running containers
+        run: |
+          cat > smoke.sh <<'SH'
+          set -eu
+          for i in $(seq 30); do wget -qO /dev/null http://web:3000/login && wget -qO /dev/null http://realtime:4100/health && break; sleep 2; done
+          wget -qO- --header 'Content-Type: application/json' \
+            --post-data '{"name":"CI","email":"ci@example.com","password":"'"$PASSWORD"'","device_name":"ci"}' http://web:3000/api/v1/auth/register | grep -q '"token"'
+          SH
+          docker run --rm --network boardsync_internal -e PASSWORD="Pw$(openssl rand -hex 12)9" -v "$PWD/smoke.sh:/smoke.sh:ro" alpine:3 sh /smoke.sh
+      - if: failure()
+        run: docker compose -f infra/docker-compose.yml --env-file infra/.env logs --no-color --tail 100
