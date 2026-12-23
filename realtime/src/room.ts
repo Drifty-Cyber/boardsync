@@ -203,9 +203,14 @@ export class Room {
     for (const id of owned) this.clientOwners.delete(id);
     if (owned.length > 0) awarenessProtocol.removeAwarenessStates(this.awareness, owned, null);
 
-    if (this.conns.size === 0 && !this.destroyed) {
-      this.idleTimer = setTimeout(() => this.onIdle(this), this.config.roomIdleMs);
-    }
+    this.unloadWhenIdle();
+  }
+
+  /** Starts the idle countdown if nobody is here; join cancels it. */
+  unloadWhenIdle(): void {
+    if (this.conns.size > 0 || this.destroyed) return;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.onIdle(this), this.config.roomIdleMs);
   }
 
   /** Returns false when the socket should be closed for sending garbage. */
