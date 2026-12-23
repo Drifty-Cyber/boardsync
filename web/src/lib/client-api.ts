@@ -1,6 +1,6 @@
 import type { Activity } from "./activity-format";
 
-/** Browser-side calls to this app's own route handlers (never to the API directly). */
+/** Browser-side calls to this app's own cookie-authenticated route handlers (never to /api/v1, which needs the token). */
 
 export type Comment = {
   id: number;

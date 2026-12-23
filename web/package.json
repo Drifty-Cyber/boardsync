@@ -8,12 +8,17 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "typecheck": "next typegen && tsc --noEmit",
+    "test:e2e": "playwright test",
+    "db:migrate": "node --env-file-if-exists=.env.local db/cli.mjs migrate",
+    "db:prune": "node --env-file-if-exists=.env.local db/cli.mjs prune"
   },
   "dependencies": {
+    "@vercel/functions": "^4.0.7",
     "fractional-indexing": "^4.0.0",
     "lib0": "^0.2.120",
     "next": "16.4.6",
+    "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
@@ -24,7 +29,8 @@
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^20",
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
@@ -33,5 +39,8 @@
     "tailwindcss": "4.3.3",
     "typescript": "^5",
     "vitest": "^3.2.7"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

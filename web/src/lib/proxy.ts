@@ -4,8 +4,8 @@ import { call } from "./api";
 import { readSession } from "./session";
 
 /**
- * Same-origin JSON proxy to the API for browser code. The session token is
- * read from the httpOnly cookie here and never reaches the browser.
+ * Same-origin JSON endpoints for browser code. The session token is read from
+ * the httpOnly cookie here and never reaches the browser.
  */
 export function sameOrigin(request: NextRequest): boolean {
   const origin = request.headers.get("origin");

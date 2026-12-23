@@ -105,7 +105,7 @@ Incoming updates are merged and appended to `board_doc_updates` in short batches
 The Laravel API moves into `web/`, with Postgres on Supabase. `realtime/` stays a separate Node service. `api/` stays in the repo, working, until the user decides what to do with it.
 
 - [x] N0: ADR for data access, migrations, auth, pooling and signalling
-- [ ] N1: schema, migration runner, data layer, registration, login, logout, sessions, workspaces, members, roles
+- [x] N1: schema, migration runner, data layer, registration, login, logout, sessions, workspaces, members, roles
 - [ ] N2: boards, board members, comments, activity, tickets, NOTIFY signalling, scheduled clean-up
 - [ ] N3: `web/` on the in-app backend, realtime and e2e tests without Laravel, Docker Compose
 - [ ] N4: CI, README, deploy guide, security review, pull request
