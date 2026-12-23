@@ -40,6 +40,7 @@ jobs:
           extensions: pdo_pgsql
           coverage: none
       - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: composer audit --no-interaction
       - run: cp .env.example .env && php artisan key:generate
       - run: vendor/bin/pint --test
       - run: php artisan test --compact
@@ -82,7 +83,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: realtime/package-lock.json
-      - run: npm ci
+      - run: npm ci && npm audit --omit=dev --audit-level=high
         working-directory: realtime
       - run: npm run lint && npm run typecheck && npm test && npm run build
         working-directory: realtime
@@ -100,6 +101,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm test
       - run: npm run build
