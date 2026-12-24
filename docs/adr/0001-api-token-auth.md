@@ -1,6 +1,6 @@
 # ADR 0001: API bearer tokens held server-side by the web app
 
-Status: accepted (M0)
+Status: accepted (M0). The token API itself is superseded by ADR 0010 (own tokens instead of Sanctum, no Laravel); keeping the token out of the browser still holds.
 
 ## Context
 

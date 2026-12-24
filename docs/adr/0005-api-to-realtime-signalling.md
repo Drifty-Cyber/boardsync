@@ -1,6 +1,6 @@
 # ADR 0005: PostgreSQL LISTEN/NOTIFY carries API events to the real-time server
 
-Status: accepted (M1)
+Status: accepted (M1). `web/` now sends the notifications instead of Laravel (ADR 0010).
 
 ## Context
 

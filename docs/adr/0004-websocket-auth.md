@@ -1,6 +1,6 @@
 # ADR 0004: Single-use board tickets authorize WebSocket connections
 
-Status: accepted (M1)
+Status: accepted (M1). Where it says Laravel policies, that logic now lives in `web/src/server/access.ts` (ADR 0010).
 
 ## Context
 

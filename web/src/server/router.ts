@@ -8,7 +8,7 @@ import { enforce, type Limit, limits } from "./rate-limit";
 import * as workspaces from "./workspaces";
 
 /**
- * Every API endpoint, in one table (the counterpart of api/routes/api.php).
+ * Every API endpoint, in one table.
  * Pages and actions reach it through `call` in lib/api.ts without a network
  * hop; /api/v1 serves the same table over HTTP to clients with a bearer token.
  */

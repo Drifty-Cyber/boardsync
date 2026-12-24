@@ -8,7 +8,7 @@ The portfolio goal is to show senior-level handling of concurrent editing, offli
 
 | Layer | Choice |
 |---|---|
-| API | Next.js 16 route handlers and server modules in `web/src/server` (ADR 0010); the original Laravel 13 API is still in `api/` |
+| API | Next.js 16 route handlers and server modules in `web/src/server` (ADR 0010) |
 | Database | PostgreSQL 17, hosted on Aiven's free plan, schema `boardsync` (ADR 0011) |
 | Real-time | Node 24 + TypeScript WebSocket server speaking the Yjs sync and awareness protocols (ADR 0002) |
 | Shared state | Yjs CRDT document per board, fractional index keys for ordering (ADR 0003) |
@@ -21,7 +21,6 @@ Repo layout (monorepo):
 
 ```
 Boardsync/
-  api/        the original Laravel API, replaced by web/src/server
   realtime/   Node WebSocket server: Yjs rooms, auth, rate limits, persistence
   web/        Next.js app: board UI, presence, offline cache, and the API and database schema
   infra/      docker compose
@@ -102,7 +101,7 @@ Incoming updates are merged and appended to `board_doc_updates` in short batches
 
 ## Moving the API into Next.js (branch `feat/nextjs-api`, ADR 0010)
 
-The Laravel API moves into `web/`, with Postgres on a hosted server (first planned on Supabase, now Aiven). `realtime/` stays a separate Node service. `api/` stays in the repo, working, until the user decides what to do with it.
+The Laravel API moved into `web/`, with Postgres on a hosted server (first planned on Supabase, now Aiven). `realtime/` stays a separate Node service. The Laravel code was removed afterwards; the README names the last commit that contains it.
 
 - [x] N0: ADR for data access, migrations, auth, pooling and signalling
 - [x] N1: schema, migration runner, data layer, registration, login, logout, sessions, workspaces, members, roles

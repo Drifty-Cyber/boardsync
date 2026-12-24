@@ -2,13 +2,20 @@
 
 A real-time collaborative kanban board. Teams work in workspaces and boards with lists and cards. Several people edit the same board at once and see each other's edits, cursors and open cards live. Edits made offline merge when the network returns. Cards carry comments, and every board keeps an activity log.
 
-| Part | What it is |
+## Project layout
+
+This repository is two apps that share one Postgres database, and nothing else.
+
+| Folder | What it is |
 | --- | --- |
-| `web/` | Next.js 16 app: the board UI, presence, offline cache in IndexedDB, and the whole API (`src/server`): accounts, workspaces, boards, members and roles, comments, activity, single-use socket tickets. Also owns the database schema (`db/`) |
-| `realtime/` | Node 24 + TypeScript WebSocket server: one Yjs document per board, ticket auth, rate limits, persistence and snapshots |
-| `api/` | The original Laravel 13 API, replaced by `web/src/server` ([ADR 0010](docs/adr/0010-api-in-nextjs-on-supabase.md)). Nothing uses it any more |
-| `infra/` | Docker Compose with Caddy for HTTPS |
-| `docs/adr/` | Why things are built the way they are (start with 0003 for conflict resolution) |
+| `web/` | The Next.js 16 app: pages, board UI, offline cache in IndexedDB, and the whole API (`src/server`): accounts, workspaces, boards, roles, comments, activity and socket tickets. It owns the database schema (`db/`) |
+| `realtime/` | The Node 24 + TypeScript WebSocket server: one Yjs document per board, ticket checks, rate limits, saving and snapshots. Separate because it has to keep running and hold sockets open ([ADR 0010](docs/adr/0010-api-in-nextjs-on-supabase.md)) |
+| `infra/` | Docker Compose with Caddy, to run everything on one machine |
+| `docs/` | Deploy guides, and in `adr/` why things are built the way they are (start with 0003 for conflict resolution) |
+
+The first version had a Laravel API; the last commit that contains it is [`cf31ff5`](https://github.com/Drifty-Cyber/boardsync/tree/cf31ff542067056d93bec965a294ab94bf59af9e/api).
+
+## How it fits together
 
 ```
 browser ──HTTPS──> web (Next.js pages + API) ──> Postgres (Aiven)
@@ -54,7 +61,7 @@ Open <http://localhost:3000>, register, create a workspace and a board. To see c
 
 All of them use the database `boardsync_next_test`, each in a schema of its own that is rebuilt every run. They refuse a database whose name does not end in `_test`. Set `TEST_DATABASE_URL` (or `E2E_DATABASE_URL`) to use another server.
 
-Lint and types: `npm run lint; npm run typecheck` in `web` and in `realtime`. The Laravel tests still run with `cd api; php artisan test`.
+Lint and types: `npm run lint; npm run typecheck` in `web` and in `realtime`.
 
 ## Hosting
 
