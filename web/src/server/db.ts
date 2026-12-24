@@ -18,6 +18,8 @@ const types: pg.CustomTypesConfig = {
     oid === pg.types.builtins.INT8 && format !== "binary" ? parseBigint : pg.types.getTypeParser(oid, format as "text")) as typeof pg.types.getTypeParser,
 };
 
+const POOL = Symbol.for("boardsync.pool");
+
 /** SQLSTATE too_many_connections: every connection the server allows is in use. */
 const TOO_MANY_CONNECTIONS = "53300";
 
@@ -50,10 +52,16 @@ class PatientPool extends pg.Pool {
   }
 }
 
-let shared: pg.Pool | undefined;
+/**
+ * Kept on globalThis, not in a module variable: Next.js loads this module once
+ * for pages and once for route handlers, and each copy would open its own pool,
+ * doubling the connections one process may take.
+ */
+const holder = globalThis as typeof globalThis & { [POOL]?: pg.Pool };
 
 /** Created on first use, so building the app needs no database settings. */
 export function pool(): pg.Pool {
+  let shared = holder[POOL];
   if (!shared) {
     const max = Number(process.env.DB_POOL_MAX || (process.env.VERCEL === "1" ? 2 : 5));
     if (!Number.isInteger(max) || max < 1 || max > 50) throw new Error("DB_POOL_MAX must be between 1 and 50.");
@@ -71,13 +79,14 @@ export function pool(): pg.Pool {
     shared.on("error", (error) => console.error("idle database connection failed:", error.message));
     // On Vercel: closes idle connections before a function instance is suspended. Elsewhere it does nothing.
     attachDatabasePool(shared);
+    holder[POOL] = shared;
   }
   return shared;
 }
 
 export async function closePool(): Promise<void> {
-  const current = shared;
-  shared = undefined;
+  const current = holder[POOL];
+  holder[POOL] = undefined;
   await current?.end();
 }
 

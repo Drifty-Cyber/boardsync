@@ -10,7 +10,7 @@ ADR 0010 planned to share one Supabase project between several apps. Each app no
 
 ### Direct connections, counted
 
-About 14 of the 20 connections are usable. The realtime server uses 4, a second copy during a deploy another 4, and each Vercel instance at most 2. Idle connections close after 5 seconds. When the server has none left (SQLSTATE 53300), the web app retries opening a connection for about two seconds and then answers 503. Only opening is retried, never a query, so nothing can run twice.
+About 14 of the 20 connections are usable. The realtime server uses 4, a second copy during a deploy another 4, and each Vercel instance at most 2. Idle connections close after 5 seconds. When the server has none left (SQLSTATE 53300), the web app retries opening a connection for about two seconds and then answers 503. Only opening is retried, never a query, so nothing can run twice. The pool is shared through `globalThis`, because Next.js loads the module separately for pages and for route handlers, which gave each process two pools until the first run on Aiven showed it.
 
 Queries still name their schema and use no session state, so a transaction pooler can be put in front of `web/` later without code changes.
 
@@ -18,9 +18,11 @@ Queries still name their schema and use no session state, so a transaction poole
 
 Unchanged: remote hosts are always verified, against `DATABASE_SSL_CA`, and there is no fallback. Tests now prove it with a throwaway private CA for the web app, the migration command, the realtime pool and `LISTEN`: a missing or wrong CA, a wrong host name, `sslmode` in the URL and a server without TLS are all refused.
 
-### Clean-up over HTTPS
+### Clean-up with pg_cron
 
-`pg_cron` is on Aiven's extension list, but nothing says it works on the free plan. `db:migrate` tries it and carries on if it is refused. The dependable path is an hourly GitHub Actions workflow that calls `POST /api/maintenance/prune` with a secret. Rejected: running `db:prune` in GitHub, which would put the database URL there. The endpoint takes no input and returns no data. It is off unless the secret has at least 32 characters, compares in constant time, and is limited to 20 calls an hour per address and 12 runs an hour in total.
+`db:migrate` schedules `prune_expired()` hourly with `pg_cron`, and carries on if a server refuses it. Aiven's documentation does not say whether that works on the free plan. Tried on the real service, it does, so an hourly GitHub Actions workflow made for the opposite case was removed again.
+
+`POST /api/maintenance/prune` stays as a fallback for a scheduler that should not hold the database URL. It takes no input and returns no data. It is off unless its secret has at least 32 characters, compares in constant time, and is limited to 20 calls an hour per address and 12 runs an hour in total.
 
 ### Surviving an outage
 
@@ -34,10 +36,10 @@ All three are fixed. An empty board now stays in memory until its edits are stor
 
 ## Risks
 
-- **Not yet run on Aiven.** Limits and behaviour come from its documentation. The guide lists what to check.
+- **Tested on Aiven from a development computer only.** Vercel and Render are still untried.
 - **A powered-off service needs a person** to switch it on, and may lose what changed since the last backup.
 - **Many simultaneous visitors can use up the connections.** Requests then get 503 until some are free. Revocation is delayed only if the realtime server loses its `LISTEN` connection at that moment. It retries at least every 30 seconds and makes everyone re-authorize once it is back.
 - **Restoring a backup undoes removals.** Someone removed after it was made has access again until that is repeated. The guide says what to do.
 - **Edits made during an outage live in the realtime server's memory** and in the browsers that made them. If the server restarts meanwhile, they return only when one of those browsers opens the board again.
 - **The app connects as `avnadmin`**, the owner of the service. The database holds nothing but Boardsync, so there is nothing else to protect from it.
-- **A leaked clean-up secret** lets someone run the clean-up up to 12 times an hour, or use up that allowance. Neither exposes or removes live data.
+- **A leaked clean-up secret**, if one is set, lets someone run the clean-up up to 12 times an hour, or use up that allowance. Neither exposes or removes live data.

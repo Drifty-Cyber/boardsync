@@ -3,20 +3,18 @@
 | Part | Host | Notes |
 | --- | --- | --- |
 | `web/` (pages and API) | Vercel, Root Directory `web` | Next.js preset, no extra build settings |
-| Database | Aiven for PostgreSQL, free plan, one service for Boardsync alone | 1 CPU, 1 GB memory, 1 GB storage, 20 connections, no pooler |
+| Database | Aiven for PostgreSQL, free plan, one service for Boardsync alone | 1 CPU, 1 GB memory, 1 GB storage, 20 connections, no pooler. `pg_cron` runs the hourly clean-up |
 | `realtime/` | Render web service (Docker), or any host that keeps a Node process running | Vercel cannot hold these sockets (ADR 0010) |
-| Hourly clean-up | GitHub Actions, `.github/workflows/cleanup.yml` | Calls the web app; never sees the database URL |
 
 ```
 browser ──HTTPS──> Vercel (web + API) ──direct, verified TLS──> Aiven Postgres
-   │                       ▲                                       │ LISTEN/NOTIFY
-   │                       └── hourly clean-up (GitHub)            │
+   │                                                               │ LISTEN/NOTIFY
    └──WSS + single-use ticket──> realtime ──direct, verified TLS───┘
 ```
 
 The two services never call each other, so they share no secret except the database connection.
 
-None of this has been run against a real Aiven service yet. The checks at the end cover what still needs proving. Why Aiven, and what it costs us: [ADR 0011](adr/0011-dedicated-aiven-database.md).
+Both servers have been run against the real Aiven service (PostgreSQL 18) from a development computer, with two browsers and every main feature. Vercel and Render have not been tried yet: the checks at the end cover that. Why Aiven, and what it costs us: [ADR 0011](adr/0011-dedicated-aiven-database.md).
 
 ## 1. Aiven
 
@@ -38,7 +36,7 @@ Then:
 npm --prefix web run db:migrate
 ```
 
-It creates the schema `boardsync` and says whether the clean-up could be scheduled with `pg_cron`. Either answer is fine: Aiven lists the extension, but does not say that it works on the free plan, so step 5 does not depend on it.
+It creates the schema `boardsync` and schedules the hourly clean-up. It should print `Hourly clean-up scheduled with pg_cron.`
 
 Run the same command after pulling a version with new migrations, before deploying it. It is safe to repeat and never drops anything.
 
@@ -64,14 +62,7 @@ New Project, Root Directory `web`.
 | `DATABASE_URL` | The Service URI. Mark it Sensitive |
 | `DATABASE_SSL_CA` | The CA certificate, as PEM text or base64 |
 | `REALTIME_PUBLIC_URL` | `wss://<your-realtime-service>.onrender.com`. Also the only extra host the Content-Security-Policy allows |
-| `MAINTENANCE_SECRET` | At least 32 random characters, for step 5. Mark it Sensitive |
 | `DB_POOL_MAX` | Leave unset: it is 2 per instance on Vercel |
-
-Generate the secret:
-
-```powershell
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
 
 Functions run in `fra1` (`web/vercel.json`). Aiven picks the free plan's region, so if the service is somewhere else, change `regions` to the closest one, and choose the same area on Render. Every page makes several queries, so distance shows.
 
@@ -79,23 +70,12 @@ Leave `TRUST_PROXY` unset: Vercel is recognised by itself. If you put another pr
 
 Leave the variables empty for Preview deployments, so that they never write to the live data or use up its connections.
 
-## 5. Hourly clean-up
-
-In the GitHub repository, under **Settings > Secrets and variables > Actions**:
-
-- **Variables:** `BOARDSYNC_URL`, the web app's origin, such as `https://<your-app>.vercel.app`
-- **Secrets:** `MAINTENANCE_SECRET`, the same value as in Vercel
-
-Then run **Actions > Clean-up > Run workflow** once: it should end with "Clean-up done." While either value is missing, the workflow skips itself without failing.
-
-Scheduled workflows only run from the default branch, so this starts once the workflow is on `main`. In a public repository, GitHub switches schedules off after 60 days without activity in the repository, and they have to be enabled again under Actions. A missed clean-up is harmless: expiry is checked on every use, and old rows only take up space.
-
-## 6. Check after the first deploy
+## 5. Check after the first deploy
 
 1. Sign up, create a workspace and a board. The status shows **live**.
 2. Open the board as a second member, then remove that person from the workspace. Their board must close within a second. This proves that `NOTIFY` reaches the realtime server.
 3. Remove `DATABASE_SSL_CA` from a local `.env.local` and run `npm --prefix web run db:prune`. It must fail with a certificate error. Put it back and it must succeed.
-4. If `db:migrate` said it scheduled `pg_cron`, look an hour later at `select status, return_message from cron.job_run_details order by start_time desc limit 5;`. Failures there do not matter while step 5 works.
+4. The clean-up works: `select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5;` shows `succeeded`, once an hour at 7 minutes past. The connection for this must use the `defaultdb` database.
 5. If visitors see 429 errors when opening boards, `TRUSTED_PROXIES` is wrong: every visitor is sharing one limit.
 
 ## Connections
@@ -112,7 +92,7 @@ Idle connections close after 5 seconds, and on Vercel before an instance is susp
 
 ## When Aiven powers the service off
 
-Aiven switches a free service off when it is not used within its first hours, or later when it sees no continued activity, after a notice by email. It does not document how it measures activity, so do not count on the hourly clean-up to prevent this. **It does not come back by itself**: in the Aiven console, open the service and choose **Actions > Power on service**. Aiven deletes services that stay off for more than 180 days.
+Aiven switches a free service off when it is not used within its first hours, or later when it sees no continued activity, after a notice by email. It does not document how it measures activity, so do not count on `pg_cron` to prevent this. **It does not come back by itself**: in the Aiven console, open the service and choose **Actions > Power on service**. Aiven deletes services that stay off for more than 180 days.
 
 Powering on restores the latest backup, which can take from minutes to hours. Changes made after that backup may be missing. If the service had no backup yet, its data is lost.
 
@@ -131,6 +111,12 @@ DELETE FROM boardsync.realtime_tickets;
 ```
 
 Two limits: a realtime server that restarts during the outage loses the edits it held, and they return when a browser that made them opens the board again. And a realtime server that starts during an outage waits for the database before it accepts connections, so a deploy at that moment can fail its health check. Deploy again afterwards.
+
+## If the clean-up stops
+
+Expired tickets, sessions and rate limit counters only take up space: expiry is checked on every use. If `pg_cron` stops working, run `npm --prefix web run db:prune` now and then.
+
+For a scheduler that should not hold the database URL, there is also `POST /api/maintenance/prune` with the header `Authorization: Bearer <secret>`. It does not exist until `MAINTENANCE_SECRET` has at least 32 characters, so leave that unset on Vercel unless you need it.
 
 ## Things to know
 

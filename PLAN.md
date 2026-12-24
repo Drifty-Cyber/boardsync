@@ -56,7 +56,7 @@ Later: labels, due dates, attachments, email invitations, board history restore,
 - `comments`: id, board_id, card_id, user_id, body, created_at, deleted_at
 - `activities`: id, board_id, user_id, type, subject_id, data (jsonb), created_at
 
-Effective board role: workspace owner or admin is board admin on every board in the workspace; otherwise an explicit `board_members` row; otherwise a workspace member gets editor on a `workspace` visibility board; otherwise no access.
+Effective board role: the highest that applies. Workspace owners and admins are board admins on every board in the workspace, workspace members are editors on a `workspace` visibility board, and an explicit `board_members` row can raise that but not lower it. So `viewer` only limits people on private boards. Without any of these there is no access.
 
 ## Hard problems
 
@@ -109,4 +109,4 @@ The Laravel API moves into `web/`, with Postgres on a hosted server (first plann
 - [x] N2: boards, board members, comments, activity, tickets, NOTIFY signalling, scheduled clean-up
 - [x] N3: `web/` on the in-app backend, realtime and e2e tests without Laravel, Docker Compose
 - [x] N4: CI, README, deploy guide, security review, pull request
-- [x] N5: dedicated Aiven database: connection budget, private CA, outage recovery, hourly clean-up workflow (ADR 0011)
+- [x] N5: dedicated Aiven database: connection budget, private CA, outage recovery, clean-up with `pg_cron`, tried on the real service (ADR 0011)

@@ -35,7 +35,7 @@ Copy `web/.env.example` to `web/.env.local` and fill in `DATABASE_URL` (transact
 npm --prefix web run db:migrate
 ```
 
-This creates the schema, closes it to Supabase's API roles, and schedules the hourly clean-up with `pg_cron`. It should print `Hourly clean-up scheduled with pg_cron.` If it prints a warning instead, enable **pg_cron** under Integrations > Cron and run it again, or set up the hourly workflow described in the Aiven guide.
+This creates the schema, closes it to Supabase's API roles, and schedules the hourly clean-up with `pg_cron`. It should print `Hourly clean-up scheduled with pg_cron.` If it prints a warning instead, enable **pg_cron** under Integrations > Cron and run it again, or see "If the clean-up stops" in the Aiven guide.
 
 Run the same command after pulling a version with new migrations, before deploying it. It is safe to repeat and never drops anything.
 

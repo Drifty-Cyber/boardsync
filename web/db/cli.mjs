@@ -16,7 +16,7 @@ try {
     const applied = await migrate(client, schema);
     console.info(applied.length ? `Applied to schema ${schema}: ${applied.join(", ")}` : `Schema ${schema} is up to date.`);
     const { scheduled, reason } = await scheduleCleanup(client, schema);
-    console.info(scheduled ? "Hourly clean-up scheduled with pg_cron." : `Clean-up not scheduled (${reason}). Use the hourly workflow or \`npm run db:prune\`.`);
+    console.info(scheduled ? "Hourly clean-up scheduled with pg_cron." : `Clean-up not scheduled (${reason}). Run \`npm run db:prune\` hourly instead.`);
   } else if (command === "prune") {
     await client.query(`SELECT "${schema}".prune_expired()`);
     console.info("Expired tickets, sessions and rate limit counters removed.");

@@ -22,7 +22,7 @@ The API is also served at `/api/v1` for clients that send a bearer token. Every 
 
 ## Run it locally
 
-You need Node 24 and PostgreSQL 17 on `127.0.0.1:5432`.
+You need Node 24 and PostgreSQL 17 or 18 on `127.0.0.1:5432`.
 
 1. Create the databases:
 
@@ -58,7 +58,7 @@ Lint and types: `npm run lint; npm run typecheck` in `web` and in `realtime`. Th
 
 ## Hosting
 
-The web app and API run on Vercel, Postgres on Aiven's free plan, and the realtime server on any host that keeps a Node process running, such as Render. An hourly GitHub Actions workflow removes expired rows. Step by step, including what to do when Aiven powers the database off: [docs/deploy-vercel-aiven.md](docs/deploy-vercel-aiven.md). Supabase also works: [docs/deploy-vercel-supabase.md](docs/deploy-vercel-supabase.md).
+The web app and API run on Vercel, Postgres on Aiven's free plan, and the realtime server on any host that keeps a Node process running, such as Render. `pg_cron` in the database removes expired rows every hour. Step by step, including what to do when Aiven powers the database off: [docs/deploy-vercel-aiven.md](docs/deploy-vercel-aiven.md). Supabase also works: [docs/deploy-vercel-supabase.md](docs/deploy-vercel-supabase.md).
 
 ## Deploy with Docker
 
@@ -80,7 +80,7 @@ Caddy is the only service with public ports and gets certificates for `WEB_DOMAI
 | --- | --- | --- |
 | `DATABASE_URL` | web, realtime | Postgres connection. The same Aiven Service URI for both |
 | `DB_POOL_MAX` | web, realtime | Connections per instance. Aiven's free plan allows about 14 in total |
-| `MAINTENANCE_SECRET` | web, GitHub | Lets the hourly workflow call the clean-up endpoint. Without at least 32 characters the endpoint is off |
+| `MAINTENANCE_SECRET` | web | Optional. Turns on an endpoint that runs the clean-up, for servers without `pg_cron`. Off without at least 32 characters |
 | `DATABASE_SSL_CA`, `DATABASE_SSL` | web, realtime | TLS to a remote database is always verified; this is the CA to verify against. `disable` is only for a private network |
 | `DB_SCHEMA` | web, realtime | Schema that holds every table (`boardsync`). `web` refuses `public`, which Supabase's Data API serves |
 | `ALLOWED_ORIGINS` | realtime | Exact web origins allowed to open sockets |

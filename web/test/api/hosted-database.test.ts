@@ -163,6 +163,14 @@ describe("a small connection limit", () => {
     }
   });
 
+  it("shares one pool between the copies Next.js makes of the module", async () => {
+    const first = pool();
+    vi.resetModules();
+    const copy = await import("@/server/db");
+    expect(copy.pool).not.toBe(pool);
+    expect(copy.pool()).toBe(first);
+  });
+
   it("keeps two connections per instance on Vercel unless told otherwise", async () => {
     await useDatabase({ VERCEL: "1", DB_POOL_MAX: "" });
     expect(pool().options.max).toBe(2);

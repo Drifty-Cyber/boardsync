@@ -12,8 +12,8 @@ const MIN_SECRET_LENGTH = 32;
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 /**
- * POST /api/maintenance/prune: the hourly clean-up, for schedulers that should
- * not hold the database URL. It takes no input and returns no data, so the
+ * POST /api/maintenance/prune: the clean-up, for servers without pg_cron and
+ * schedulers that should not hold the database URL. It takes no input and returns no data, so the
  * worst a stolen secret allows is running the clean-up up to 12 times an hour.
  * Without a long enough MAINTENANCE_SECRET the endpoint does not exist.
  */
