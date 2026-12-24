@@ -57,7 +57,7 @@ Open <http://localhost:3000>, register, create a workspace and a board. To see c
 | --- | --- |
 | `cd web; npm test` | The API against real Postgres: sign-in, rate limits, roles on every endpoint, tickets, NOTIFY events, comments, activity, migrations, schema lockdown, TLS with a private CA, database outages and the clean-up endpoint. Also the board model, reconnect logic, presence validation, same-origin and CSP rules |
 | `cd realtime; npm test` | Ticket auth, origin checks, revocation, multi-client concurrency (random concurrent edits converge), offline merge, rate limits, presence spoofing, persistence and snapshots, database outages, TLS with a private CA |
-| `cd web; npm run test:e2e` | Two real Chromium browsers against both services: live edits, presence, comments, concurrent typing, mouse drag and drop, offline then reconnect, revocation, CSP enforcement, outsider blocked. Starts its own servers on ports 3474 and 4474. First run: `npx playwright install chromium` |
+| `cd web; npm run test:e2e` | Two real Chromium browsers against both services: live edits, presence, comments, concurrent typing, mouse drag and drop, offline then reconnect, revocation, CSP enforcement, outsider blocked. Also the landing page and its demo. Starts its own servers on ports 3474 and 4474. First run: `npx playwright install chromium` |
 
 All of them use the database `boardsync_next_test`, each in a schema of its own that is rebuilt every run. They refuse a database whose name does not end in `_test`. Set `TEST_DATABASE_URL` (or `E2E_DATABASE_URL`) to use another server.
 

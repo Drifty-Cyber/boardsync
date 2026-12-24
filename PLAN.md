@@ -109,3 +109,4 @@ The Laravel API moved into `web/`, with Postgres on a hosted server (first plann
 - [x] N3: `web/` on the in-app backend, realtime and e2e tests without Laravel, Docker Compose
 - [x] N4: CI, README, deploy guide, security review, pull request
 - [x] N5: dedicated Aiven database: connection budget, private CA, outage recovery, clean-up with `pg_cron`, tried on the real service (ADR 0011)
+- [x] N6: Laravel removed, landing page with an in-memory merge demo

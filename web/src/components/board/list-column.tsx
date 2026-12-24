@@ -81,7 +81,7 @@ export function ListColumn({ doc, list, view, canEdit, onOpenCard, viewers }: Pr
         )}
       </header>
 
-      <ol className="flex min-h-2 flex-col gap-2 overflow-y-auto">
+      <ol className="-m-1 flex min-h-2 flex-col gap-2 overflow-y-auto p-1">
         {cards.map((card, i) => {
           const here = viewers?.get(card.id) ?? [];
           return (
