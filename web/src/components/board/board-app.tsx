@@ -18,7 +18,7 @@ import { CardDialog } from "./card-dialog";
 import { dropIndex, LIST_MIME } from "./drag";
 import { useBoardView, useConnectionState } from "./hooks";
 import { ListColumn } from "./list-column";
-import { StatusBadge, Unavailable } from "./status";
+import { StatusBadge, Unavailable, UnsentBanner } from "./status";
 
 export type BoardInfo = {
   id: string;
@@ -134,11 +134,7 @@ export function BoardApp({ board, user, realtimeUrl }: { board: BoardInfo; user:
         </div>
       </div>
 
-      {state.notice === "doc_too_large" && (
-        <p role="alert" className="bg-amber-100 px-4 py-2 text-sm text-amber-900">
-          This board has reached its size limit. Archive or remove old cards before adding more.
-        </p>
-      )}
+      <UnsentBanner unsent={state.unsent} />
 
       {!localReady ? (
         <p className="p-6 text-sm text-neutral-500">Loading board...</p>

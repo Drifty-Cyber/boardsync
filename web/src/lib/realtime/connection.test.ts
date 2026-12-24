@@ -36,6 +36,7 @@ function setup(tickets: TicketResult[]) {
   const awareness = new awarenessProtocol.Awareness(doc);
   const sockets: FakeSocket[] = [];
   const timers: Array<{ fn: () => void; ms: number }> = [];
+  const clock = { now: 0 };
   const conn = new BoardConnection({
     doc,
     awareness,
@@ -53,8 +54,9 @@ function setup(tickets: TicketResult[]) {
     },
     clearTimer: () => undefined,
     random: () => 0.5,
+    now: () => clock.now,
   });
-  return { doc, awareness, conn, sockets, timers };
+  return { doc, awareness, conn, sockets, timers, clock };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -197,5 +199,207 @@ describe('lifecycle', () => {
     await tick();
     expect(sockets).toHaveLength(1);
     expect(sockets[0]!.url).toContain('b'.repeat(64));
+  });
+});
+
+/** The limits of realtime/src/config.ts, applied to what a FakeSocket was sent. */
+class FakeServer {
+  readonly doc = new Y.Doc();
+  private read = 0;
+  private bytes = 1024 * 1024;
+  private at = 0;
+  largest = 0;
+  constructor(
+    private readonly clock: { now: number },
+    private readonly frameLimit = 512 * 1024,
+  ) {}
+
+  handshake(socket: FakeSocket) {
+    this.read = 0;
+    this.bytes = 1024 * 1024;
+    this.at = this.clock.now;
+    socket.open();
+    this.askFor(socket);
+  }
+
+  askFor(socket: FakeSocket) {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, MSG_SYNC);
+    syncProtocol.writeSyncStep1(encoder, this.doc);
+    socket.serverSends(encoding.toUint8Array(encoder));
+  }
+
+  notice(socket: FakeSocket, code: string) {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, MSG_EVENT);
+    encoding.writeVarString(encoder, JSON.stringify({ type: "notice", code }));
+    socket.serverSends(encoding.toUint8Array(encoder));
+  }
+
+  /** Reads everything new; closes the socket the way `ws` does on a frame that is too large. */
+  receive(socket: FakeSocket) {
+    this.bytes = Math.min(1024 * 1024, this.bytes + ((this.clock.now - this.at) / 1000) * 256 * 1024);
+    this.at = this.clock.now;
+    for (; this.read < socket.sent.length; this.read++) {
+      const frame = socket.sent[this.read]!;
+      this.largest = Math.max(this.largest, frame.byteLength);
+      if (frame.byteLength > this.frameLimit) return socket.close(1009);
+      this.bytes -= frame.byteLength;
+      expect(this.bytes).toBeGreaterThanOrEqual(0); // over the rate limit
+      const decoder = decoding.createDecoder(frame);
+      if (decoding.readVarUint(decoder) !== MSG_SYNC) continue;
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, MSG_SYNC);
+      syncProtocol.readSyncMessage(decoder, encoder, this.doc, "client");
+      if (encoding.length(encoder) > 1) socket.serverSends(encoding.toUint8Array(encoder));
+    }
+  }
+}
+
+describe("large batches of offline edits", () => {
+  const key = (i: number) => `k${String(i).padStart(3, "0")}`;
+  const write = (doc: Y.Doc, from: number, to: number) => {
+    for (let i = from; i < to; i++) doc.getMap("cards").set(key(i), "x".repeat(20_000));
+  };
+  type Setup = ReturnType<typeof setup>;
+  /** Lets time pass until nothing is scheduled any more. */
+  const drain = ({ timers, clock, sockets }: Setup, server: FakeServer) => {
+    server.receive(sockets.at(-1)!);
+    for (let i = 0; timers.length > 0; i++) {
+      expect(i).toBeLessThan(500);
+      const next = timers.shift()!;
+      clock.now += next.ms;
+      next.fn();
+      server.receive(sockets.at(-1)!);
+    }
+  };
+
+  it("arrive in full, within the frame and rate limits, and say they are on their way", async () => {
+    const t = setup([okTicket("a")]);
+    const server = new FakeServer(t.clock);
+    write(t.doc, 0, 150); // about 3 MB
+    t.conn.start();
+    await tick();
+    server.handshake(t.sockets[0]!);
+    server.receive(t.sockets[0]!);
+    expect(t.conn.current).toMatchObject({ status: "live", unsent: "sending" });
+
+    write(t.doc, 150, 152); // edited while the rest is being sent
+    drain(t, server);
+    expect(server.doc.getMap("cards").size).toBe(152);
+    expect(server.largest).toBeLessThan(200 * 1024);
+    expect(t.conn.current).toMatchObject({ status: "live", unsent: null });
+    expect(t.sockets).toHaveLength(1);
+
+    // Afterwards edits go out at once again.
+    t.doc.getMap("cards").set("after", 1);
+    server.receive(t.sockets[0]!);
+    expect(server.doc.getMap("cards").get("after")).toBe(1);
+  });
+
+  it("are paced as well when they are made in one go while connected", async () => {
+    const t = setup([okTicket("a")]);
+    const server = new FakeServer(t.clock);
+    t.conn.start();
+    await tick();
+    server.handshake(t.sockets[0]!);
+    server.receive(t.sockets[0]!);
+    write(t.doc, 0, 150); // 150 separate edits of 20 KB
+    expect(t.conn.current.unsent).toBe("sending");
+    drain(t, server);
+    expect(server.doc.getMap("cards").size).toBe(150);
+    expect(t.conn.current.unsent).toBeNull();
+  });
+
+  it("carry on where they stopped when the connection drops", async () => {
+    const t = setup([okTicket("a"), okTicket("b")]);
+    const server = new FakeServer(t.clock);
+    write(t.doc, 0, 100);
+    t.conn.start();
+    await tick();
+    server.handshake(t.sockets[0]!);
+    server.receive(t.sockets[0]!);
+    const arrived = server.doc.getMap("cards").size;
+    expect(arrived).toBeGreaterThan(10);
+
+    t.timers.length = 0;
+    t.sockets[0]!.close(1006);
+    t.timers.shift()!.fn();
+    await tick();
+    server.handshake(t.sockets[1]!);
+    drain(t, server);
+    expect(server.doc.getMap("cards").size).toBe(100);
+    const resent = t.sockets[1]!.sent.reduce((sum, frame) => sum + frame.byteLength, 0);
+    expect(resent).toBeLessThan((100 - arrived + 7) * 20_100);
+  });
+
+  it("wait while the network is still busy with earlier parts", async () => {
+    const t = setup([okTicket("a")]);
+    write(t.doc, 0, 100);
+    t.conn.start();
+    await tick();
+    const socket = t.sockets[0]! as FakeSocket & { bufferedAmount?: number };
+    socket.bufferedAmount = 1e6;
+    new FakeServer(t.clock).handshake(socket);
+    expect(socket.sent).toHaveLength(2); // only our own step 1 and presence
+    expect(t.timers).toHaveLength(1);
+  });
+
+  it("stop being sent, with a clear state, when the server refuses the frames whatever their size", async () => {
+    const t = setup([okTicket("a"), okTicket("b"), okTicket("c"), okTicket("d")]);
+    const server = new FakeServer(t.clock, 1000);
+    write(t.doc, 0, 40);
+    t.conn.start();
+    for (let i = 0; i < 3; i++) {
+      await tick();
+      server.handshake(t.sockets[i]!);
+      server.receive(t.sockets[i]!);
+      expect(t.conn.current.status).toBe("offline");
+      t.timers.pop()!.fn();
+    }
+    await tick();
+    server.handshake(t.sockets[3]!);
+    server.receive(t.sockets[3]!);
+    // Connected and receiving, but nothing more goes out and nothing reconnects.
+    expect(t.conn.current).toMatchObject({ status: "live", unsent: "too_large" });
+    t.doc.getMap("cards").set("later", 1);
+    expect(t.sockets[3]!.sent).toHaveLength(2); // step 1 and presence
+  });
+
+  it("report content that is too large for any frame instead of sending it", async () => {
+    const t = setup([okTicket("a")]);
+    const server = new FakeServer(t.clock);
+    t.conn.start();
+    await tick();
+    server.handshake(t.sockets[0]!);
+    server.receive(t.sockets[0]!);
+    t.doc.getText("huge").insert(0, "x".repeat(600 * 1024));
+    server.receive(t.sockets[0]!);
+    expect(t.conn.current).toMatchObject({ status: "live", unsent: "too_large" });
+    expect(server.largest).toBeLessThan(1024);
+  });
+
+  it("are kept back on a full board, except deletions, until the server asks again", async () => {
+    const t = setup([okTicket("a")]);
+    const server = new FakeServer(t.clock);
+    t.conn.start();
+    await tick();
+    const socket = t.sockets[0]!;
+    server.handshake(socket);
+    t.doc.getText("notes").insert(0, "long text");
+    server.receive(socket);
+
+    server.notice(socket, "doc_too_large");
+    expect(t.conn.current.unsent).toBe("full");
+    t.doc.getMap("cards").set("waiting", 1);
+    t.doc.getText("notes").delete(0, 5);
+    server.receive(socket);
+    expect(server.doc.getMap("cards").size).toBe(0);
+    expect(server.doc.getText("notes").toString()).toBe("text");
+
+    server.askFor(socket);
+    server.receive(socket);
+    expect(server.doc.getMap("cards").get("waiting")).toBe(1);
+    expect(t.conn.current).toMatchObject({ status: "live", unsent: null, notice: null });
   });
 });

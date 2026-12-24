@@ -82,17 +82,22 @@ export class Database {
     return (result.rowCount ?? 0) > 0;
   }
 
+  /**
+   * One statement, so both parts come from the same moment. With two, another
+   * process (the old one during a deploy) could compact in between: this would
+   * miss both the new snapshot and the log rows folded into it.
+   */
   async loadDocument(boardId: string): Promise<{ snapshot: Uint8Array | null; updates: Uint8Array[]; logCount: number }> {
-    const snapshot = await this.pool.query<{ state: Buffer }>(`SELECT state FROM ${this.t.board_docs} WHERE board_id = $1`, [boardId]);
-    const updates = await this.pool.query<{ update: Buffer }>(
-      `SELECT "update" FROM ${this.t.board_doc_updates} WHERE board_id = $1 ORDER BY id`,
+    const { rows } = await this.pool.query<{ data: Buffer; is_snapshot: boolean }>(
+      `SELECT state AS data, true AS is_snapshot, 0 AS id FROM ${this.t.board_docs} WHERE board_id = $1
+       UNION ALL
+       SELECT "update", false, id FROM ${this.t.board_doc_updates} WHERE board_id = $1
+       ORDER BY is_snapshot DESC, id`,
       [boardId],
     );
-    return {
-      snapshot: snapshot.rows[0] ? new Uint8Array(snapshot.rows[0].state) : null,
-      updates: updates.rows.map((row) => new Uint8Array(row.update)),
-      logCount: updates.rowCount ?? 0,
-    };
+    const snapshot = rows.find((row) => row.is_snapshot);
+    const updates = rows.filter((row) => !row.is_snapshot).map((row) => new Uint8Array(row.data));
+    return { snapshot: snapshot ? new Uint8Array(snapshot.data) : null, updates, logCount: updates.length };
   }
 
   async appendUpdate(boardId: string, update: Uint8Array): Promise<void> {
