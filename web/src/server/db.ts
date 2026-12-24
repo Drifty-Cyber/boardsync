@@ -18,14 +18,46 @@ const types: pg.CustomTypesConfig = {
     oid === pg.types.builtins.INT8 && format !== "binary" ? parseBigint : pg.types.getTypeParser(oid, format as "text")) as typeof pg.types.getTypeParser,
 };
 
+/** SQLSTATE too_many_connections: every connection the server allows is in use. */
+const TOO_MANY_CONNECTIONS = "53300";
+
+/**
+ * Small databases allow about 14 connections in total, so a burst of function
+ * instances can find them all taken. Idle ones are given back within seconds,
+ * so it pays to ask again. Only opening a connection is retried, never a query.
+ */
+class PatientPool extends pg.Pool {
+  override connect(): Promise<pg.PoolClient>;
+  override connect(callback: (err: Error | undefined, client: pg.PoolClient | undefined, done: (release?: unknown) => void) => void): void;
+  override connect(callback?: (err: Error | undefined, client: pg.PoolClient | undefined, done: (release?: unknown) => void) => void): Promise<pg.PoolClient> | void {
+    const client = this.connectPatiently();
+    if (!callback) return client;
+    client.then(
+      (c) => callback(undefined, c, (release) => c.release(release as Error | boolean | undefined)),
+      (error: Error) => callback(error, undefined, () => undefined),
+    );
+  }
+
+  private async connectPatiently(): Promise<pg.PoolClient> {
+    for (let wait = 150; ; wait *= 2) {
+      try {
+        return await super.connect();
+      } catch (error) {
+        if ((error as { code?: string }).code !== TOO_MANY_CONNECTIONS || wait > 1200) throw error;
+        await new Promise((resolve) => setTimeout(resolve, wait * (0.5 + Math.random())));
+      }
+    }
+  }
+}
+
 let shared: pg.Pool | undefined;
 
 /** Created on first use, so building the app needs no database settings. */
 export function pool(): pg.Pool {
   if (!shared) {
-    const max = Number(process.env.DB_POOL_MAX || 5);
+    const max = Number(process.env.DB_POOL_MAX || (process.env.VERCEL === "1" ? 2 : 5));
     if (!Number.isInteger(max) || max < 1 || max > 50) throw new Error("DB_POOL_MAX must be between 1 and 50.");
-    shared = new pg.Pool({
+    shared = new PatientPool({
       ...connectionConfig(process.env),
       max,
       types,
@@ -33,6 +65,7 @@ export function pool(): pg.Pool {
       connectionTimeoutMillis: 10_000,
       // Give up on the client side; server settings cannot be relied on through a transaction pooler.
       query_timeout: 15_000,
+      keepAlive: true,
     });
     // An idle connection dropped by the server must not crash the process.
     shared.on("error", (error) => console.error("idle database connection failed:", error.message));
@@ -51,6 +84,11 @@ export async function closePool(): Promise<void> {
 export async function transaction<T>(work: (tx: Db) => Promise<T>): Promise<T> {
   const client = await pool().connect();
   let broken: Error | undefined;
+  // While checked out, the pool does not listen for errors: without this, losing the server would end the process.
+  const onError = (error: Error) => {
+    broken = error;
+  };
+  client.on("error", onError);
   try {
     await client.query("BEGIN");
     const result = await work(client);
@@ -62,9 +100,21 @@ export async function transaction<T>(work: (tx: Db) => Promise<T>): Promise<T> {
     });
     throw error;
   } finally {
+    client.off("error", onError);
     // A connection that could not roll back is destroyed, never reused mid-transaction.
     client.release(broken);
   }
+}
+
+/**
+ * True when the database could not be reached or went away, as opposed to
+ * refusing a query: network errors, shutdown and start-up states, no free
+ * connection, and the timeouts pg reports without a code.
+ */
+export function isUnavailable(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  if (code) return /^(08...|57P0[1-3]|53300|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE)$/.test(code);
+  return /^(Connection terminated|timeout exceeded when trying to connect|Query read timeout|timeout expired|Client has encountered a connection error)/.test(message ?? "");
 }
 
 export const isUniqueViolation = (error: unknown): boolean => (error as { code?: string } | null)?.code === "23505";

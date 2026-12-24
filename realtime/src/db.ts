@@ -37,10 +37,16 @@ export class Database {
     pool.on("error", (error) => console.error("idle database connection failed:", error.message));
   }
 
-  static connect(options: PgOptions, schema: string, max = 10): Database {
+  static connect(options: PgOptions, schema: string, max = 3): Database {
     const pool = new pg.Pool({
       ...options,
       max,
+      // A database that is switched off may never answer nor close the connection.
+      // Without limits, one such query would block its board for good.
+      connectionTimeoutMillis: 10_000,
+      query_timeout: 15_000,
+      idleTimeoutMillis: 5_000,
+      keepAlive: true,
       // The Laravel tables are `timestamp without time zone` holding UTC, so every
       // session must run in UTC or `now()` comparisons (ticket expiry) shift.
       onConnect: async (client) => {
@@ -94,12 +100,33 @@ export class Database {
   }
 
   /**
-   * Taken first in every multi-statement write. Deleting a board locks its row
-   * and then its lists and cards; writing those first and needing the board
-   * afterwards (foreign keys) would deadlock with that.
+   * Runs `work` in a transaction that first locks the board's row. Deleting a
+   * board locks its row and then its lists and cards; writing those first and
+   * needing the board afterwards (foreign keys) would deadlock with that.
    */
-  private async holdBoard(client: pg.PoolClient, boardId: string): Promise<void> {
-    await client.query(`SELECT 1 FROM ${this.t.boards} WHERE id = $1 FOR KEY SHARE`, [boardId]);
+  private async transaction(boardId: string, work: (client: pg.PoolClient) => Promise<void>): Promise<void> {
+    const client = await this.pool.connect();
+    let broken: Error | undefined;
+    // While checked out, the pool does not listen for errors: without this, losing the server would end the process.
+    const onError = (error: Error): void => {
+      broken = error;
+    };
+    client.on("error", onError);
+    try {
+      await client.query("BEGIN");
+      await client.query(`SELECT 1 FROM ${this.t.boards} WHERE id = $1 FOR KEY SHARE`, [boardId]);
+      await work(client);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch((e: Error) => {
+        broken = e;
+      });
+      throw error;
+    } finally {
+      client.off("error", onError);
+      // A connection that could not roll back is destroyed, never reused mid-transaction.
+      client.release(broken);
+    }
   }
 
   /**
@@ -109,10 +136,7 @@ export class Database {
    * the state already contains everything in them.
    */
   async compact(boardId: string, state: Uint8Array, reason: string, keepSnapshots: number): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await this.holdBoard(client, boardId);
+    await this.transaction(boardId, async (client) => {
       const max = await client.query<{ max: string | null }>(
         `SELECT max(id) AS max FROM ${this.t.board_doc_updates} WHERE board_id = $1`,
         [boardId],
@@ -134,13 +158,7 @@ export class Database {
            SELECT id FROM ${this.t.board_doc_snapshots} WHERE board_id = $1 ORDER BY id DESC LIMIT $2)`,
         [boardId, keepSnapshots],
       );
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   /**
@@ -148,10 +166,7 @@ export class Database {
    * malicious editor from hijacking another board's row by reusing its id.
    */
   async project(boardId: string, lists: ListView[], cards: CardView[]): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await this.holdBoard(client, boardId);
+    await this.transaction(boardId, async (client) => {
       await client.query(`DELETE FROM ${this.t.board_lists} WHERE board_id = $1 AND NOT (id = ANY($2::uuid[]))`, [
         boardId,
         lists.map((l) => l.id),
@@ -189,13 +204,7 @@ export class Database {
           ],
         );
       }
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async insertActivity(
@@ -243,3 +252,6 @@ export class Database {
     };
   }
 }
+
+/** The row points at a board that no longer exists, so writing it again can never work. */
+export const isBoardGone = (error: unknown): boolean => (error as { code?: string } | null)?.code === "23503";

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { inputClass, subtleButtonClass } from "@/components/ui";
 import { call, type BoardMember, type BoardSummary } from "@/lib/api";
 import { requireToken } from "@/lib/auth";
+import { stopPage } from "@/lib/page-error";
 import { isUuid } from "@/lib/safe-path";
 import { changeBoardMember, deleteBoard } from "./actions";
 import { AddBoardMemberForm, BoardSettingsForm } from "./forms";
@@ -20,7 +21,7 @@ export default async function BoardSettingsPage({ params }: PageProps<"/boards/[
     call<{ data: BoardSummary }>(token, "GET", `/boards/${id}`),
     call<{ data: BoardMember[] }>(token, "GET", `/boards/${id}/members`),
   ]);
-  if (!board.ok) notFound();
+  if (!board.ok) stopPage(board.error, `/boards/${id}/settings`);
   const b = board.data.data;
   if (b.my_role !== "admin") {
     return (

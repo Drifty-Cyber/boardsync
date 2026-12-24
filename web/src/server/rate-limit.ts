@@ -60,6 +60,10 @@ export const limits = {
     { key: `login:account:${email}`, max: 30, seconds: HOUR },
   ],
   register: (ip: string | null): Limit[] => [{ key: `register:ip:${ipBucket(ip)}`, max: 10, seconds: HOUR }],
+  // Every caller of the clean-up endpoint, right or wrong secret; the scheduler needs one an hour.
+  maintenance: (ip: string | null): Limit[] => [{ key: `maintenance:ip:${ipBucket(ip)}`, max: 20, seconds: HOUR }],
+  // From anywhere, so a leaked secret cannot be used to keep the database busy.
+  prune: (): Limit[] => [{ key: "maintenance:prune", max: 12, seconds: HOUR }],
   workspaceCreate: (userId: number): Limit[] => [{ key: `workspace-create:${userId}`, max: 20, seconds: HOUR }],
   boardCreate: (userId: number): Limit[] => [{ key: `board-create:${userId}`, max: 60, seconds: HOUR }],
   // Adding members by email could be used to probe which emails have accounts.

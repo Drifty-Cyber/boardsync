@@ -1,6 +1,6 @@
 # ADR 0010: The API moves into Next.js, with Postgres on Supabase
 
-Status: accepted. Replaces the Laravel parts of ADR 0001 and ADR 0005; their security decisions still hold.
+Status: accepted, except that the database is hosted on Aiven, with other pooling and clean-up: see ADR 0011. Replaces the Laravel parts of ADR 0001 and ADR 0005; their security decisions still hold.
 
 ## Context
 

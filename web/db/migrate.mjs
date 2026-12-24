@@ -85,18 +85,22 @@ export async function lockdown(client, s) {
 }
 
 /**
- * Schedules the hourly clean-up with pg_cron where the server offers it
- * (Supabase does). cron.schedule replaces a job of the same name.
+ * Schedules the hourly clean-up with pg_cron where the server offers it. cron.schedule replaces a job of the same name.
  *
  * @param {{ query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> }} client
  * @param {string} schema
- * @returns {Promise<boolean>} false when pg_cron is not available on this server
+ * @returns {Promise<{ scheduled: boolean, reason?: string }>} never throws: the tables are ready
+ *   by now, so a server that lists pg_cron but refuses to let us use it must not fail a deploy
  */
 export async function scheduleCleanup(client, schema) {
   const s = schemaName(schema);
-  const available = await client.query("SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron'");
-  if (available.rows.length === 0) return false;
-  await client.query("CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog");
-  await client.query("SELECT cron.schedule($1, '7 * * * *', $2)", [`${s}-prune`, `SELECT "${s}".prune_expired()`]);
-  return true;
+  try {
+    const available = await client.query("SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron'");
+    if (available.rows.length === 0) return { scheduled: false, reason: "pg_cron is not available here" };
+    await client.query("CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog");
+    await client.query("SELECT cron.schedule($1, '7 * * * *', $2)", [`${s}-prune`, `SELECT "${s}".prune_expired()`]);
+    return { scheduled: true };
+  } catch (error) {
+    return { scheduled: false, reason: `pg_cron refused: ${error instanceof Error ? error.message : "unknown error"}` };
+  }
 }

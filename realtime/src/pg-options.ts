@@ -26,7 +26,7 @@ export function pgOptions(connectionString: string, env: Record<string, string |
   const host = url.searchParams.get("host") || url.hostname;
   const port = url.searchParams.get("port") || url.port;
   if (port === "6543") {
-    throw new Error("Port 6543 is the Supabase transaction pooler, where LISTEN does not work. Use the session pooler (port 5432).");
+    throw new Error("Port 6543 is Supabase's transaction pooler, where LISTEN does not work. Use a direct connection or the session pooler (port 5432).");
   }
 
   // Settings in the URL override the ones passed to pg, and ssl ones could switch verification off.

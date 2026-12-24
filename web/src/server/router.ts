@@ -2,6 +2,7 @@ import "server-only";
 import * as auth from "./auth";
 import * as boards from "./boards";
 import * as comments from "./comments";
+import { isUnavailable } from "./db";
 import { type ApiRequest, type ApiResponse, type Context, HttpError, notFound } from "./http";
 import { enforce, type Limit, limits } from "./rate-limit";
 import * as workspaces from "./workspaces";
@@ -85,6 +86,8 @@ export async function dispatch(req: ApiRequest): Promise<ApiResponse> {
     }
     // The path holds only ids. Bodies, tokens and query values are never logged.
     console.error(`${req.method} ${req.path} failed:`, error instanceof Error ? error.message : "unknown error");
+    // Clients retry on 503. Pools reconnect by themselves once the database is back.
+    if (isUnavailable(error)) return { status: 503, body: { message: "The service is temporarily unavailable. Try again shortly." }, headers: { "Retry-After": "30" } };
     return { status: 500, body: { message: "Server Error" } };
   }
 }

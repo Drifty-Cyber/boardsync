@@ -1,6 +1,6 @@
 # Deploying the Laravel version: Render and Vercel
 
-> **Superseded.** The API now runs inside `web/`: follow [deploy-vercel-supabase.md](deploy-vercel-supabase.md). This page describes the version before ADR 0010, up to commit `a3293d7`, and is kept while `api/` is still in the repository. The current `web/` and `realtime/` no longer read some of the variables below.
+> **Superseded.** The API now runs inside `web/`: follow [deploy-vercel-aiven.md](deploy-vercel-aiven.md). This page describes the version before ADR 0010, up to commit `a3293d7`, and is kept while `api/` is still in the repository. The current `web/` and `realtime/` no longer read some of the variables below.
 
 | Part | Host | Build | Health check |
 | --- | --- | --- | --- |

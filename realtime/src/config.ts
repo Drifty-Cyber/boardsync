@@ -115,7 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbSchema,
     // Same default as notifyChannel in web/db/connection.mjs.
     notifyChannel: channel ? identifier(channel, "NOTIFY_CHANNEL", "") : `${dbSchema}_events`,
-    dbPoolMax: Math.max(1, int(env.DB_POOL_MAX, 10)),
+    dbPoolMax: Math.max(1, int(env.DB_POOL_MAX, 3)),
     allowedOrigins: origins,
     limits: defaultLimits,
     persistDebounceMs: int(env.PERSIST_DEBOUNCE_MS, 300),

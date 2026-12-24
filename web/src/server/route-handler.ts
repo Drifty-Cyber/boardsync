@@ -15,7 +15,7 @@ const HEADERS = {
   "X-Frame-Options": "DENY",
 };
 
-function toResponse({ status, body, headers }: ApiResponse): Response {
+export function toResponse({ status, body, headers }: ApiResponse): Response {
   const init = { status, headers: { ...HEADERS, ...headers } };
   return body === undefined ? new Response(null, init) : Response.json(body, init);
 }

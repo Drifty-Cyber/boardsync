@@ -11,7 +11,7 @@ A real-time collaborative kanban board. Teams work in workspaces and boards with
 | `docs/adr/` | Why things are built the way they are (start with 0003 for conflict resolution) |
 
 ```
-browser ──HTTPS──> web (Next.js pages + API) ──> Postgres (Supabase)
+browser ──HTTPS──> web (Next.js pages + API) ──> Postgres (Aiven)
    │                                              │ NOTIFY
    └──WSS + ticket──> realtime (Node, Yjs) <──────┘ LISTEN
 ```
@@ -48,8 +48,8 @@ Open <http://localhost:3000>, register, create a workspace and a board. To see c
 
 | Command | What it covers |
 | --- | --- |
-| `cd web; npm test` | The API against real Postgres: sign-in, rate limits, roles on every endpoint, tickets, NOTIFY events, comments, activity, migrations and Supabase lockdown. Also the board model, reconnect logic, presence validation, same-origin and CSP rules |
-| `cd realtime; npm test` | Ticket auth, origin checks, revocation, multi-client concurrency (random concurrent edits converge), offline merge, rate limits, presence spoofing, persistence and snapshots |
+| `cd web; npm test` | The API against real Postgres: sign-in, rate limits, roles on every endpoint, tickets, NOTIFY events, comments, activity, migrations, schema lockdown, TLS with a private CA, database outages and the clean-up endpoint. Also the board model, reconnect logic, presence validation, same-origin and CSP rules |
+| `cd realtime; npm test` | Ticket auth, origin checks, revocation, multi-client concurrency (random concurrent edits converge), offline merge, rate limits, presence spoofing, persistence and snapshots, database outages, TLS with a private CA |
 | `cd web; npm run test:e2e` | Two real Chromium browsers against both services: live edits, presence, comments, concurrent typing, mouse drag and drop, offline then reconnect, revocation, CSP enforcement, outsider blocked. Starts its own servers on ports 3474 and 4474. First run: `npx playwright install chromium` |
 
 All of them use the database `boardsync_next_test`, each in a schema of its own that is rebuilt every run. They refuse a database whose name does not end in `_test`. Set `TEST_DATABASE_URL` (or `E2E_DATABASE_URL`) to use another server.
@@ -58,7 +58,7 @@ Lint and types: `npm run lint; npm run typecheck` in `web` and in `realtime`. Th
 
 ## Hosting
 
-The web app and API run on Vercel, Postgres on Supabase, and the realtime server on any host that keeps a Node process running, such as Render. Step by step: [docs/deploy-vercel-supabase.md](docs/deploy-vercel-supabase.md).
+The web app and API run on Vercel, Postgres on Aiven's free plan, and the realtime server on any host that keeps a Node process running, such as Render. An hourly GitHub Actions workflow removes expired rows. Step by step, including what to do when Aiven powers the database off: [docs/deploy-vercel-aiven.md](docs/deploy-vercel-aiven.md). Supabase also works: [docs/deploy-vercel-supabase.md](docs/deploy-vercel-supabase.md).
 
 ## Deploy with Docker
 
@@ -78,7 +78,9 @@ Caddy is the only service with public ports and gets certificates for `WEB_DOMAI
 
 | Setting | Where | Meaning |
 | --- | --- | --- |
-| `DATABASE_URL` | web, realtime | Postgres connection. On Supabase: transaction pooler for web, session pooler for realtime |
+| `DATABASE_URL` | web, realtime | Postgres connection. The same Aiven Service URI for both |
+| `DB_POOL_MAX` | web, realtime | Connections per instance. Aiven's free plan allows about 14 in total |
+| `MAINTENANCE_SECRET` | web, GitHub | Lets the hourly workflow call the clean-up endpoint. Without at least 32 characters the endpoint is off |
 | `DATABASE_SSL_CA`, `DATABASE_SSL` | web, realtime | TLS to a remote database is always verified; this is the CA to verify against. `disable` is only for a private network |
 | `DB_SCHEMA` | web, realtime | Schema that holds every table (`boardsync`). `web` refuses `public`, which Supabase's Data API serves |
 | `ALLOWED_ORIGINS` | realtime | Exact web origins allowed to open sockets |
@@ -89,4 +91,4 @@ Caddy is the only service with public ports and gets certificates for `WEB_DOMAI
 
 Every variable is explained in [web/.env.example](web/.env.example) and [realtime/.env.example](realtime/.env.example).
 
-The security review and the risks still open are in [ADR 0009](docs/adr/0009-security-review.md) and [ADR 0010](docs/adr/0010-api-in-nextjs-on-supabase.md).
+The security review and the risks still open are in [ADR 0009](docs/adr/0009-security-review.md), [ADR 0010](docs/adr/0010-api-in-nextjs-on-supabase.md) and [ADR 0011](docs/adr/0011-dedicated-aiven-database.md).

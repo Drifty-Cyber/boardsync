@@ -1,4 +1,6 @@
-# Deploying: Vercel, Supabase and one small Node host
+# Alternative: Supabase as the database
+
+> **Not the current setup.** Boardsync uses a database of its own at Aiven: follow [deploy-vercel-aiven.md](deploy-vercel-aiven.md). This page is for running on Supabase instead. The code supports both, and neither has been run for real yet.
 
 | Part | Host | Notes |
 | --- | --- | --- |
@@ -33,7 +35,7 @@ Copy `web/.env.example` to `web/.env.local` and fill in `DATABASE_URL` (transact
 npm --prefix web run db:migrate
 ```
 
-This creates the schema, closes it to Supabase's API roles, and schedules the hourly clean-up with `pg_cron`. It should print `Hourly clean-up scheduled with pg_cron.` If it prints a warning instead, enable **pg_cron** under Integrations > Cron and run it again.
+This creates the schema, closes it to Supabase's API roles, and schedules the hourly clean-up with `pg_cron`. It should print `Hourly clean-up scheduled with pg_cron.` If it prints a warning instead, enable **pg_cron** under Integrations > Cron and run it again, or set up the hourly workflow described in the Aiven guide.
 
 Run the same command after pulling a version with new migrations, before deploying it. It is safe to repeat and never drops anything.
 
@@ -58,6 +60,7 @@ New Project, Root Directory `web`.
 | --- | --- |
 | `DATABASE_URL` | Transaction pooler string (port 6543). Secret, so mark it Sensitive |
 | `DATABASE_SSL_CA` | The CA certificate, as PEM text or base64 |
+| `DB_POOL_MAX` | `5`. The transaction pooler shares its connections, so more fit than the default of 2 |
 | `REALTIME_PUBLIC_URL` | `wss://<your-realtime-service>.onrender.com`. Also the only extra host the Content-Security-Policy allows |
 | `DB_SCHEMA` | `boardsync` (the default, so optional) |
 

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { subtleButtonClass } from "@/components/ui";
 import { call, type WorkspaceDetail, type WorkspaceMember } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { stopPage } from "@/lib/page-error";
 import { positiveId } from "@/lib/safe-path";
 import { changeWorkspaceRole, removeWorkspaceMember } from "../actions";
 import { AddMemberForm, CreateBoardForm } from "../forms";
@@ -20,7 +21,7 @@ export default async function WorkspacePage({ params }: PageProps<"/workspaces/[
     call<{ data: WorkspaceDetail }>(token, "GET", `/workspaces/${id}`),
     call<{ data: WorkspaceMember[] }>(token, "GET", `/workspaces/${id}/members`),
   ]);
-  if (!workspace.ok) notFound();
+  if (!workspace.ok) stopPage(workspace.error, `/workspaces/${id}`);
   const w = workspace.data.data;
   const manager = w.my_role === "owner" || w.my_role === "admin";
 

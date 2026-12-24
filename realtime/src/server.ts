@@ -218,8 +218,12 @@ export class RealtimeServer {
   }
 
   private async unload(room: Room): Promise<void> {
-    if (!room.isIdle() || this.loaded.get(room.boardId) !== room) return;
     const boardId = room.boardId;
+    if (!room.isIdle() || this.loaded.get(boardId) !== room) return;
+    // While the database is away this replica may be the only copy of the latest edits.
+    const saved = await room.trySave();
+    if (!room.isIdle() || this.loaded.get(boardId) !== room) return;
+    if (!saved) return room.unloadWhenIdle();
     this.loaded.delete(boardId);
     const done = room
       .persistAndCompact("unload")
@@ -274,10 +278,13 @@ export class RealtimeServer {
     }
   }
 
-  /** Forces every socket to re-authorize (used when revocation events may have been missed). */
+  /** After the database was away: revocations may have been missed, so every socket must re-authorize. */
   reauthorizeAll(reason: string): void {
     this.revokePending(() => true);
-    for (const room of this.loaded.values()) room.closeConnections(CLOSE.REAUTH, reason);
+    for (const room of this.loaded.values()) {
+      room.closeConnections(CLOSE.REAUTH, reason);
+      room.distrustDatabase();
+    }
   }
 
   private ping(): void {
