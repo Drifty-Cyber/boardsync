@@ -5,7 +5,7 @@ import { NotifyListener } from "../src/notify.js";
 import { CLOSE } from "../src/protocol.js";
 import type { RealtimeServer } from "../src/server.js";
 import { sleep, TestClient, waitFor } from "./support/client.js";
-import { createBoard, createUser, issueTicket, resetDatabase, TEST_DATABASE_URL, testDatabase } from "./support/db.js";
+import { createBoard, createUser, issueTicket, resetDatabase, table, TEST_DATABASE_URL, TEST_SCHEMA, testDatabase } from "./support/db.js";
 import { addCard, addList } from "./support/ops.js";
 import { startServer, testConfig } from "./support/server.js";
 
@@ -77,7 +77,7 @@ describe("upgrade authentication", () => {
     const { createHash } = await import("node:crypto");
     const inThirtySeconds = new Date(Date.now() + 30_000).toISOString().replace("T", " ").replace("Z", "");
     await db.pool.query(
-      "INSERT INTO realtime_tickets (token_hash, board_id, user_id, user_name, role, expires_at) VALUES ($1, $2, $3, 'Owner', 'admin', $4)",
+      `INSERT INTO ${table("realtime_tickets")} (token_hash, board_id, user_id, user_name, role, expires_at) VALUES ($1, $2, $3, 'Owner', 'admin', $4)`,
       [createHash("sha256").update(ticket).digest("hex"), board, owner, inThirtySeconds],
     );
     const zone = await db.pool.query<{ TimeZone: string }>("SHOW timezone");
@@ -165,7 +165,7 @@ describe("revocation", () => {
   });
 
   it("acts on real NOTIFY messages from the API", async () => {
-    const listener = new NotifyListener(TEST_DATABASE_URL, server, { info: () => undefined, warn: () => undefined, error: () => undefined });
+    const listener = new NotifyListener(testConfig().connection, `${TEST_SCHEMA}_events`, server, { info: () => undefined, warn: () => undefined, error: () => undefined });
     await listener.start();
     try {
       const a = client();
@@ -175,8 +175,8 @@ describe("revocation", () => {
       const sender = new pg.Client({ connectionString: TEST_DATABASE_URL });
       await sender.connect();
       // Malformed payloads are ignored, then the real one is acted on.
-      await sender.query("SELECT pg_notify('boardsync_events', 'garbage')");
-      await sender.query("SELECT pg_notify('boardsync_events', $1)", [JSON.stringify({ type: "access_changed", board_id: board, user_id: owner })]);
+      await sender.query(`SELECT pg_notify('${TEST_SCHEMA}_events', 'garbage')`);
+      await sender.query(`SELECT pg_notify('${TEST_SCHEMA}_events', $1)`, [JSON.stringify({ type: "access_changed", board_id: board, user_id: owner })]);
       await sender.end();
 
       expect(await a.waitForClose()).toBe(CLOSE.ACCESS_CHANGED);

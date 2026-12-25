@@ -2,13 +2,13 @@ import { defaultLimits, loadConfig, type Config, type Limits } from "../../src/c
 import type { Database } from "../../src/db.js";
 import { RealtimeServer } from "../../src/server.js";
 import { ORIGIN } from "./client.js";
-import { TEST_DATABASE_URL } from "./db.js";
+import { TEST_DATABASE_URL, TEST_SCHEMA } from "./schema.js";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 export function testConfig(overrides: Partial<Config> = {}, limits: Partial<Limits> = {}): Config {
   return {
-    ...loadConfig({ ALLOWED_ORIGINS: ORIGIN, DATABASE_URL: TEST_DATABASE_URL }),
+    ...loadConfig({ ALLOWED_ORIGINS: ORIGIN, DATABASE_URL: TEST_DATABASE_URL, DB_SCHEMA: TEST_SCHEMA }),
     port: 0,
     persistDebounceMs: 20,
     roomIdleMs: 200,

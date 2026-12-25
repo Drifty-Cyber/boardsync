@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { call, type WorkspaceSummary } from "@/lib/api";
 import { requireToken } from "@/lib/auth";
+import { stopPage } from "@/lib/page-error";
 import { CreateWorkspaceForm } from "./forms";
 
 export const instant = false;
@@ -10,13 +11,13 @@ export const metadata: Metadata = { title: "Workspaces | Boardsync", robots: { i
 export default async function WorkspacesPage() {
   const token = await requireToken("/workspaces");
   const result = await call<{ data: WorkspaceSummary[] }>(token, "GET", "/workspaces");
-  const workspaces = result.ok ? result.data.data : [];
+  if (!result.ok) stopPage(result.error, "/workspaces");
+  const workspaces = result.data.data;
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-10">
       <section className="flex flex-col gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">Your workspaces</h1>
-        {!result.ok && <p className="text-sm text-red-600">Could not load workspaces: {result.error.message}</p>}
         {workspaces.length === 0 ? (
           <p className="text-neutral-600 dark:text-neutral-400">No workspaces yet. Create one to start a board.</p>
         ) : (

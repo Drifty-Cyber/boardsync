@@ -5,7 +5,7 @@ import { readBoard } from "../src/board-schema.js";
 import type { Database } from "../src/db.js";
 import type { RealtimeServer } from "../src/server.js";
 import { TestClient, waitFor, waitForAsync } from "./support/client.js";
-import { createBoard, createUser, issueTicket, resetDatabase, testDatabase } from "./support/db.js";
+import { createBoard, createUser, issueTicket, resetDatabase, table, testDatabase } from "./support/db.js";
 import { addCard, addList, cardText, moveCard } from "./support/ops.js";
 import { startServer, testConfig } from "./support/server.js";
 
@@ -24,8 +24,8 @@ async function join(): Promise<TestClient> {
   return c;
 }
 
-async function count(table: string): Promise<number> {
-  const r = await db.pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${table} WHERE board_id = $1`, [board]);
+async function count(name: string): Promise<number> {
+  const r = await db.pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${table(name)} WHERE board_id = $1`, [board]);
   return Number(r.rows[0]!.n);
 }
 
@@ -73,7 +73,7 @@ describe("persistence and snapshots", () => {
     }
     await server.peek(board)!.flush();
 
-    const docs = await db.pool.query("SELECT 1 FROM board_docs WHERE board_id = $1", [board]);
+    const docs = await db.pool.query(`SELECT 1 FROM ${table("board_docs")} WHERE board_id = $1`, [board]);
     expect(docs.rowCount).toBe(1);
     expect(await count("board_doc_updates")).toBeLessThan(5);
     expect(await count("board_doc_snapshots")).toBeLessThanOrEqual(3);
@@ -89,7 +89,7 @@ describe("persistence and snapshots", () => {
 
     expect(await count("board_doc_updates")).toBe(0);
     expect(readBoard(await storedDoc()).cards.map((c) => c.title)).toEqual(["Saved on unload"]);
-    const snap = await db.pool.query<{ reason: string }>("SELECT reason FROM board_doc_snapshots WHERE board_id = $1 ORDER BY id DESC LIMIT 1", [board]);
+    const snap = await db.pool.query<{ reason: string }>(`SELECT reason FROM ${table("board_doc_snapshots")} WHERE board_id = $1 ORDER BY id DESC LIMIT 1`, [board]);
     expect(snap.rows[0]?.reason).toBe("unload");
   });
 
@@ -103,7 +103,7 @@ describe("persistence and snapshots", () => {
     await new Promise((r) => setTimeout(r, 50));
     await server.peek(board)!.flush();
 
-    const rows = await db.pool.query<{ id: string; list_id: string; title: string }>("SELECT id, list_id, title FROM board_cards WHERE board_id = $1", [board]);
+    const rows = await db.pool.query<{ id: string; list_id: string; title: string }>(`SELECT id, list_id, title FROM ${table("board_cards")} WHERE board_id = $1`, [board]);
     expect(rows.rows).toEqual([{ id: card, list_id: done, title: "Write tests!" }]);
     expect(await count("board_lists")).toBe(2);
   });
@@ -118,8 +118,32 @@ describe("persistence and snapshots", () => {
     await new Promise((r) => setTimeout(r, 50));
     await server.peek(board)!.flush();
 
-    const row = await db.pool.query<{ board_id: string; title: string }>("SELECT board_id, title FROM board_cards WHERE id = $1", [victimCard]);
+    const row = await db.pool.query<{ board_id: string; title: string }>(`SELECT board_id, title FROM ${table("board_cards")} WHERE id = $1`, [victimCard]);
     expect(row.rows).toEqual([{ board_id: victimBoard, title: "Victim" }]);
+  });
+
+  it("waits for a board that is being deleted before touching its rows, so the two cannot deadlock", async () => {
+    const list = { id: randomUUID(), title: "Todo", pos: "a0", archived: false };
+    await db.project(board, [list], []);
+
+    const deleting = await db.pool.connect();
+    let write: Promise<void>;
+    try {
+      // A delete locks the board first, then the rows that hang off it.
+      await deleting.query("BEGIN");
+      await deleting.query(`SELECT 1 FROM ${table("boards")} WHERE id = $1 FOR UPDATE`, [board]);
+      write = db.project(board, [{ ...list, title: "Renamed" }], []);
+      await waitForAsync(async () => {
+        const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR KEY SHARE%'");
+        return rows.length > 0 ? rows : null;
+      }, 3000, "the write to wait");
+      // NOWAIT fails if the waiting write already holds the list row.
+      await deleting.query(`SELECT 1 FROM ${table("board_lists")} WHERE board_id = $1 FOR UPDATE NOWAIT`, [board]);
+    } finally {
+      await deleting.query("ROLLBACK");
+      deleting.release();
+    }
+    await write;
   });
 
   it("records activity attributed to the authenticated user and coalesces typing", async () => {
@@ -135,7 +159,7 @@ describe("persistence and snapshots", () => {
 
     const result = await waitForAsync(async () => {
       const r = await db.pool.query<{ type: string; user_id: string; data: Record<string, unknown> }>(
-        "SELECT type, user_id, data FROM activities WHERE board_id = $1 ORDER BY id",
+        `SELECT type, user_id, data FROM ${table("activities")} WHERE board_id = $1 ORDER BY id`,
         [board],
       );
       return r.rows.some((x) => x.type === "card.moved") ? r.rows : null;

@@ -49,6 +49,9 @@ export function parseApiEvent(payload: string): ApiEvent | null {
   }
 }
 
+/** An upgrade that is authenticating or loading, so not yet in any room that revocation could close. */
+type PendingUpgrade = { boardId: string; userId: number | null; revoked: boolean };
+
 export class RealtimeServer {
   readonly http: Server;
   private readonly wss: WebSocketServer;
@@ -56,6 +59,7 @@ export class RealtimeServer {
   private readonly loaded = new Map<string, Room>();
   private readonly unloading = new Map<string, Promise<void>>();
   private readonly userSockets = new Map<number, number>();
+  private readonly pendingUpgrades = new Set<PendingUpgrade>();
   private readonly upgradeLimiter: KeyedLimiter;
   private heartbeat: NodeJS.Timeout | null = null;
   private closing = false;
@@ -114,6 +118,18 @@ export class RealtimeServer {
     const ticket = url.searchParams.get("ticket") ?? "";
     if (!boardId || !isUuid(boardId) || !TICKET.test(ticket)) return this.reject(socket, 401, "Unauthorized");
 
+    // Registered before the ticket is consumed, so no revocation can slip in between.
+    const pending: PendingUpgrade = { boardId, userId: null, revoked: false };
+    this.pendingUpgrades.add(pending);
+    try {
+      await this.authorize(req, socket, head, ticket, pending);
+    } finally {
+      this.pendingUpgrades.delete(pending);
+    }
+  }
+
+  private async authorize(req: IncomingMessage, socket: Duplex, head: Buffer, ticket: string, pending: PendingUpgrade): Promise<void> {
+    const { boardId } = pending;
     let claims: TicketClaims | null;
     try {
       claims = await this.db.consumeTicket(ticket, boardId);
@@ -122,6 +138,7 @@ export class RealtimeServer {
       return this.reject(socket, 503, "Service Unavailable");
     }
     if (!claims) return this.reject(socket, 401, "Unauthorized");
+    pending.userId = claims.userId;
 
     const count = this.userSockets.get(claims.userId) ?? 0;
     if (count >= this.config.limits.maxConnectionsPerUser) return this.reject(socket, 429, "Too Many Requests");
@@ -140,7 +157,12 @@ export class RealtimeServer {
       this.log.error(`room ${boardId}: load failed`, (error as Error).message);
       return this.reject(socket, 503, "Service Unavailable");
     }
-    if (socket.destroyed) return release();
+    // No await from here to room.join (ws upgrades synchronously), so nothing can be missed.
+    if (pending.revoked || socket.destroyed) {
+      release();
+      room.unloadWhenIdle();
+      return this.reject(socket, 401, "Unauthorized");
+    }
 
     this.wss.handleUpgrade(req, socket, head, (ws) => this.attach(ws, room, claims, release));
   }
@@ -196,8 +218,12 @@ export class RealtimeServer {
   }
 
   private async unload(room: Room): Promise<void> {
-    if (!room.isIdle() || this.loaded.get(room.boardId) !== room) return;
     const boardId = room.boardId;
+    if (!room.isIdle() || this.loaded.get(boardId) !== room) return;
+    // While the database is away this replica may be the only copy of the latest edits.
+    const saved = await room.trySave();
+    if (!room.isIdle() || this.loaded.get(boardId) !== room) return;
+    if (!saved) return room.unloadWhenIdle();
     this.loaded.delete(boardId);
     const done = room
       .persistAndCompact("unload")
@@ -216,7 +242,19 @@ export class RealtimeServer {
     return this.loaded.get(boardId);
   }
 
+  private revokePending(matches: (upgrade: PendingUpgrade) => boolean): void {
+    for (const upgrade of this.pendingUpgrades) if (matches(upgrade)) upgrade.revoked = true;
+  }
+
   async handleApiEvent(event: ApiEvent): Promise<void> {
+    // Before the room check: a first visitor's room is still loading.
+    if (event.type === "access_changed") {
+      this.revokePending(
+        (p) => p.boardId === event.board_id && (event.user_id === null || p.userId === null || p.userId === event.user_id),
+      );
+    } else if (event.type === "board_deleted") {
+      this.revokePending((p) => p.boardId === event.board_id);
+    }
     const room = this.loaded.get(event.board_id);
     if (!room) return;
     switch (event.type) {
@@ -240,9 +278,13 @@ export class RealtimeServer {
     }
   }
 
-  /** Forces every socket to re-authorize (used when revocation events may have been missed). */
+  /** After the database was away: revocations may have been missed, so every socket must re-authorize. */
   reauthorizeAll(reason: string): void {
-    for (const room of this.loaded.values()) room.closeConnections(CLOSE.REAUTH, reason);
+    this.revokePending(() => true);
+    for (const room of this.loaded.values()) {
+      room.closeConnections(CLOSE.REAUTH, reason);
+      room.distrustDatabase();
+    }
   }
 
   private ping(): void {

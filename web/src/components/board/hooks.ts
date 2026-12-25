@@ -39,7 +39,7 @@ export function useBoardView(doc: Y.Doc): BoardView {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-const idle: State = { status: "connecting", role: null, attempt: 0, notice: null };
+const idle: State = { status: "connecting", role: null, attempt: 0, notice: null, unsent: null };
 
 export function useConnectionState(conn: BoardConnection | null): State {
   const subscribe = useCallback((notify: () => void) => (conn ? conn.subscribe(notify) : () => undefined), [conn]);

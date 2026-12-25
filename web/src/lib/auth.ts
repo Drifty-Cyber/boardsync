@@ -2,7 +2,8 @@ import "server-only";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { call, type Me } from "./api";
-import { clientIpFrom } from "./client-ip";
+import { clientIpFrom, trustsProxy } from "./client-ip";
+import { stopPage } from "./page-error";
 import { readSession } from "./session";
 
 /** Data access layer: every authenticated page goes through here. */
@@ -15,11 +16,11 @@ export async function requireToken(next: string): Promise<string> {
 export async function requireUser(next: string): Promise<{ token: string; user: Me }> {
   const token = await requireToken(next);
   const me = await call<{ data: Me }>(token, "GET", "/auth/me");
-  if (!me.ok) redirect(`/login?next=${encodeURIComponent(next)}`);
+  if (!me.ok) stopPage(me.error, next);
   return { token, user: me.data.data };
 }
 
-/** See clientIpFrom: X-Forwarded-For counts only behind a proxy named by TRUST_PROXY=1. */
+/** See clientIpFrom: X-Forwarded-For counts only behind a trusted proxy. */
 export async function clientIp(): Promise<string | null> {
-  return clientIpFrom((await headers()).get("x-forwarded-for"), process.env.TRUST_PROXY === "1");
+  return clientIpFrom((await headers()).get("x-forwarded-for"), trustsProxy(process.env));
 }

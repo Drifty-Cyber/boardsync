@@ -18,7 +18,7 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
   const result = await call<TokenResponse>(null, "POST", "/auth/login", { email, password, device_name: "boardsync-web" }, await clientIp());
   if (!result.ok) {
     return {
-      error: result.error.status === 429 ? "Too many attempts. Wait a minute and try again." : "Email or password is incorrect.",
+      error: result.error.status === 429 ? "Too many attempts. Wait a minute and try again." : result.error.status >= 500 ? result.error.message : "Email or password is incorrect.",
       email,
     };
   }
@@ -35,7 +35,7 @@ export async function register(_prev: AuthState, formData: FormData): Promise<Au
   const result = await call<TokenResponse>(null, "POST", "/auth/register", { name, email, password, device_name: "boardsync-web" }, await clientIp());
   if (!result.ok) {
     return {
-      error: result.error.status === 429 ? "Too many sign-ups from this network. Try again later." : "Please check the highlighted fields.",
+      error: result.error.status === 429 ? "Too many sign-ups from this network. Try again later." : result.error.status >= 500 ? result.error.message : "Please check the highlighted fields.",
       fieldErrors: firstErrors(result.error),
       name,
       email,

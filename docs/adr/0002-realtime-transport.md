@@ -1,6 +1,6 @@
 # ADR 0002: Real-time transport is a Node WebSocket server speaking the Yjs protocol
 
-Status: accepted (M0)
+Status: accepted (M0). Where it says Laravel or `api/`, that part now lives in `web/` (ADR 0010).
 
 ## Context
 

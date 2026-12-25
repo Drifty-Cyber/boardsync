@@ -2,7 +2,8 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
-import type * as Y from "yjs";
+import * as Y from "yjs";
+import { splitUpdate } from "./split-update";
 
 /** Wire format shared with realtime/src/protocol.ts. */
 export const MSG_SYNC = 0;
@@ -46,7 +47,29 @@ export type Status =
   /** The session expired; the user must sign in again. */
   | "signed_out";
 
-export type State = { status: Status; role: Role | null; attempt: number; notice: string | null };
+/** Edits the server does not have although we are connected. */
+export type Unsent =
+  /** A large batch is on its way, as fast as the limits allow. */
+  | "sending"
+  /** The board is at its size limit. Sent again as soon as the server says there is room. */
+  | "full"
+  /** Something is larger than the server accepts in one message. */
+  | "too_large";
+
+export type State = { status: Status; role: Role | null; attempt: number; notice: string | null; unsent: Unsent | null };
+
+/**
+ * Limits of realtime/src/config.ts (ADR 0007): 512 KB a frame, 256 KB a second
+ * and 1 MB at once. Large batches stay well below, leaving room for live edits.
+ */
+const PART_BYTES = 128 * 1024;
+const MIN_PART_BYTES = 16 * 1024;
+const MAX_CONTENT_BYTES = 500 * 1024;
+const UPLOAD_BYTES_PER_SECOND = 192 * 1024;
+const UPLOAD_BURST_BYTES = 512 * 1024;
+/** WebSocket close code for a frame over the server's limit. */
+const FRAME_TOO_LARGE = 1009;
+const MAX_FRAME_REFUSALS = 3;
 
 /**
  * Reconnect delay. Exponential with full jitter, capped at 30 s, so a server
@@ -69,6 +92,7 @@ export function isTerminal(closeCode: number | null): boolean {
 type WebSocketLike = {
   binaryType: string;
   readyState: number;
+  readonly bufferedAmount?: number;
   send(data: Uint8Array): void;
   close(code?: number, reason?: string): void;
   onopen: ((ev: unknown) => void) | null;
@@ -87,6 +111,7 @@ export type Options = {
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
   random?: () => number;
+  now?: () => number;
 };
 
 const OPEN = 1;
@@ -95,7 +120,8 @@ const OPEN = 1;
  * Keeps one board's Yjs document in sync with the real-time server: fetches a
  * single-use ticket for every attempt (ADR 0004), runs the sync handshake,
  * relays presence, and reconnects with backoff. While disconnected, edits stay
- * in the document (and IndexedDB) and are exchanged in the next handshake.
+ * in the document (and IndexedDB) and are exchanged in the next handshake, in
+ * parts when there are many.
  */
 export class BoardConnection {
   private socket: WebSocketLike | null = null;
@@ -106,7 +132,20 @@ export class BoardConnection {
   private generation = 0;
   private lastClose: number | null = null;
   private resyncScheduled = false;
-  private state: State = { status: "connecting", role: null, attempt: 0, notice: null };
+  /** Parts not sent yet, in order. Null when nothing is being sent in parts. */
+  private parts: Uint8Array[] | null = null;
+  private uploadTimer: unknown = null;
+  /** What the server has once `parts` is through. Null until the server has said what it has. */
+  private sentVector: Uint8Array | null = null;
+  /** Local edits made while `parts` was being sent; they follow after it. */
+  private dirty = false;
+  /** Why local edits are being kept back, if they are. */
+  private hold: "full" | "too_large" | null = null;
+  private budget = UPLOAD_BURST_BYTES;
+  private budgetAt = 0;
+  private partBytes = PART_BYTES;
+  private frameRefusals = 0;
+  private state: State = { status: "connecting", role: null, attempt: 0, notice: null, unsent: null };
   private readonly stateListeners = new Set<(s: State) => void>();
   private readonly eventListeners = new Set<(e: ServerEvent) => void>();
   private readonly o: Required<Omit<Options, "createSocket">> & Pick<Options, "createSocket">;
@@ -116,6 +155,7 @@ export class BoardConnection {
       setTimer: (fn, ms) => setTimeout(fn, ms),
       clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
       random: Math.random,
+      now: Date.now,
       ...options,
     };
   }
@@ -184,6 +224,9 @@ export class BoardConnection {
     const socket = this.o.createSocket ? this.o.createSocket(url) : (new WebSocket(url) as unknown as WebSocketLike);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
+    // The server counts bytes per socket.
+    this.budget = UPLOAD_BURST_BYTES;
+    this.budgetAt = this.o.now();
 
     socket.onopen = () => {
       const encoder = encoding.createEncoder();
@@ -201,6 +244,12 @@ export class BoardConnection {
       if (this.socket !== socket) return;
       this.socket = null;
       this.lastClose = event.code;
+      this.resetUpload();
+      if (event.code === FRAME_TOO_LARGE) {
+        // Sending the same thing again would end the same way: use smaller parts, then stop trying.
+        this.partBytes = Math.max(MIN_PART_BYTES, this.partBytes / 2);
+        if (++this.frameRefusals >= MAX_FRAME_REFUSALS) this.keepBack("too_large");
+      }
       // Peers' cursors are stale once we are disconnected.
       const others = [...this.o.awareness.getStates().keys()].filter((id) => id !== this.o.doc.clientID);
       awarenessProtocol.removeAwarenessStates(this.o.awareness, others, this);
@@ -230,7 +279,10 @@ export class BoardConnection {
       return;
     }
 
-    if (type === MSG_SYNC) {
+    if (type === MSG_SYNC && decoding.peekVarUint(decoder) === syncProtocol.messageYjsSyncStep1) {
+      decoding.readVarUint(decoder);
+      this.sendMissing(decoding.readVarUint8Array(decoder));
+    } else if (type === MSG_SYNC) {
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MSG_SYNC);
       const sub = syncProtocol.readSyncMessage(decoder, encoder, this.o.doc, this);
@@ -250,6 +302,7 @@ export class BoardConnection {
       if (event.type === "hello") this.set({ role: event.role });
       if (event.type === "notice") this.set({ notice: event.code });
       if (event.type === "notice" && event.code === "rate_limited") this.scheduleResync();
+      if (event.type === "notice" && event.code === "doc_too_large" && this.hold === null) this.keepBack("full");
       for (const l of this.eventListeners) l(event);
     }
   }
@@ -261,6 +314,8 @@ export class BoardConnection {
   private scheduleResync(): void {
     if (this.resyncScheduled) return;
     this.resyncScheduled = true;
+    // A part may be missing now, so the rest would be of no use.
+    if (this.parts) this.resetUpload();
     this.o.setTimer(() => {
       this.resyncScheduled = false;
       this.socket?.close(CLOSE.RESYNC, "resync");
@@ -268,12 +323,100 @@ export class BoardConnection {
   }
 
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === this || !this.socket || this.socket.readyState !== OPEN) return;
+    // Before the server has said what it has, there is nothing to do: the answer will include this edit.
+    if (origin === this || this.socket?.readyState !== OPEN || !this.sentVector) return;
+    if (this.hold) {
+      // On a full board, deleting text is how people make room. A leading 0 means no new content.
+      if (this.hold === "full" && update[0] === 0) this.sendUpdate(update);
+    } else if (this.parts) {
+      this.dirty = true;
+    } else if (update.byteLength > this.partBytes || this.shortBy(update.byteLength) > 0) {
+      this.send(update);
+    } else {
+      this.sendUpdate(update);
+    }
+  };
+
+  /** How many bytes over the server's rate limit a message of this size would be right now. */
+  private shortBy(bytes: number): number {
+    const now = this.o.now();
+    this.budget = Math.min(UPLOAD_BURST_BYTES, this.budget + ((now - this.budgetAt) / 1000) * UPLOAD_BYTES_PER_SECOND);
+    this.budgetAt = now;
+    return bytes - this.budget;
+  }
+
+  private sendUpdate(update: Uint8Array): void {
     const encoder = encoding.createEncoder();
     encoding.writeVarUint(encoder, MSG_SYNC);
     syncProtocol.writeUpdate(encoder, update);
-    this.socket.send(encoding.toUint8Array(encoder));
+    const message = encoding.toUint8Array(encoder);
+    this.budget -= message.byteLength;
+    this.socket?.send(message);
+  }
+
+  /** Answers the server's sync step 1, on joining and when a full board has room again. */
+  private sendMissing(serverVector: Uint8Array): void {
+    if (this.hold === "full") {
+      this.hold = null;
+      this.set({ notice: null, unsent: null });
+    }
+    if (this.hold) {
+      this.sentVector = serverVector;
+      return;
+    }
+    this.resetUpload();
+    this.send(Y.encodeStateAsUpdate(this.o.doc, serverVector));
+  }
+
+  /** Sends an update that may be large. Everything in the document now counts as sent afterwards. */
+  private send(update: Uint8Array): void {
+    this.sentVector = Y.encodeStateVector(this.o.doc);
+    this.dirty = false;
+    const { parts, complete } = splitUpdate(update, this.partBytes, MAX_CONTENT_BYTES);
+    if (!complete) return this.keepBack("too_large");
+    this.parts = parts;
+    this.sendParts();
+  }
+
+  /** Sends as much as the server's limits and the network allow, and comes back for the rest. */
+  private sendParts = (): void => {
+    this.uploadTimer = null;
+    while (this.parts && this.parts.length > 0) {
+      if (this.socket?.readyState !== OPEN) return;
+      const short = this.shortBy(this.parts[0]!.byteLength);
+      // On a slow connection, queueing more would only delay the answers to the server's pings.
+      const wait = (this.socket.bufferedAmount ?? 0) > this.partBytes ? 200 : short > 0 ? Math.ceil((short / UPLOAD_BYTES_PER_SECOND) * 1000) : 0;
+      if (wait > 0) {
+        if (this.state.unsent === null) this.set({ unsent: "sending" });
+        this.uploadTimer = this.o.setTimer(this.sendParts, wait);
+        return;
+      }
+      this.sendUpdate(this.parts.shift()!);
+    }
+    if (!this.parts) return;
+    this.parts = null;
+    if (this.dirty && this.sentVector) return this.send(Y.encodeStateAsUpdate(this.o.doc, this.sentVector));
+    if (this.state.unsent) this.set({ unsent: null });
   };
+
+  private resetUpload(): void {
+    if (this.uploadTimer) this.o.clearTimer(this.uploadTimer);
+    this.uploadTimer = null;
+    this.parts = null;
+    this.sentVector = null;
+    this.dirty = false;
+    if (this.hold === "full") this.hold = null;
+    if (this.state.unsent && this.hold === null) this.set({ unsent: null });
+  }
+
+  /** Edits stay in the document and IndexedDB; the user is told why they do not go out. */
+  private keepBack(reason: "full" | "too_large"): void {
+    const vector = this.sentVector;
+    this.resetUpload();
+    this.sentVector = vector;
+    this.hold = reason;
+    this.set({ unsent: reason });
+  }
 
   private onAwarenessUpdate = ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
     if (origin === this) return;
@@ -295,6 +438,7 @@ export class BoardConnection {
     this.generation++;
     if (this.timer) this.o.clearTimer(this.timer);
     this.timer = null;
+    this.resetUpload();
     this.o.doc.off("update", this.onDocUpdate);
     this.o.awareness.off("update", this.onAwarenessUpdate);
     const socket = this.socket;

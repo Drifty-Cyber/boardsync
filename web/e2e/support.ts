@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { type Browser, type BrowserContext, expect, type Page, type WebSocketRoute } from "@playwright/test";
 
 export const E2E = {
-  apiUrl: "http://127.0.0.1:8474/api/v1",
+  apiUrl: "http://127.0.0.1:3474/api/v1",
   webUrl: "http://127.0.0.1:3474",
   realtimePort: 4474,
 };

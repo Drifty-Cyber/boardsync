@@ -11,3 +11,8 @@ realtime/dist/
 web/test-results/
 web/playwright-report/
 .claude/
+
+# Database certificates and private notes kept in this folder
+*.pem
+*.crt
+env.txt

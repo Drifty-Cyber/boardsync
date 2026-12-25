@@ -135,6 +135,36 @@ test("edits made offline sync after reconnecting, alongside edits made meanwhile
   await b.context.close();
 });
 
+test("a large batch of offline work arrives in full, although it is over the size of one message", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const { boardId } = await boardFor(ada, [grace]);
+  const a = await openBoardAs(browser, ada, boardId);
+  const b = await openBoardAs(browser, grace, boardId);
+  await addList(a.page, "Import");
+  await expect(list(b.page, "Import")).toBeVisible();
+
+  await b.net.offline();
+  await expect(b.page.getByTestId("connection-status")).toHaveAttribute("data-status", "offline");
+  // 12 full descriptions of 3-byte characters: about 720 KB, over the server's 512 KB a message.
+  const text = "\u6f22".repeat(20_000);
+  for (let i = 0; i < 12; i++) {
+    await addCard(b.page, "Import", `Offline ${i} end`);
+    await cardTile(b.page, `Offline ${i} end`).click();
+    await b.page.getByLabel("Card description").fill(text);
+    await b.page.getByRole("button", { name: "Close" }).click();
+  }
+
+  await b.net.online();
+  await expect(cardTile(a.page, "Offline 11 end")).toBeVisible({ timeout: 45_000 });
+  await expect(list(a.page, "Import").locator("[data-card-id]")).toHaveCount(12);
+  await expect(b.page.getByTestId("connection-status")).toHaveText("Live", { timeout: 20_000 });
+  await cardTile(a.page, "Offline 11 end").click();
+  await expect(a.page.getByLabel("Card description")).toHaveValue(text);
+
+  await a.context.close();
+  await b.context.close();
+});
+
 test("removing a member cuts their live socket and wipes their offline copy", async ({ browser }) => {
   const { boardId, workspaceId } = await boardFor(ada, [grace]);
   const a = await openBoardAs(browser, ada, boardId);

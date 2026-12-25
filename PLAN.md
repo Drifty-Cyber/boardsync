@@ -8,21 +8,21 @@ The portfolio goal is to show senior-level handling of concurrent editing, offli
 
 | Layer | Choice |
 |---|---|
-| API | Laravel 13, PHP 8.4, PostgreSQL |
+| API | Next.js 16 route handlers and server modules in `web/src/server` (ADR 0010) |
+| Database | PostgreSQL 17, hosted on Aiven's free plan, schema `boardsync` (ADR 0011) |
 | Real-time | Node 24 + TypeScript WebSocket server speaking the Yjs sync and awareness protocols (ADR 0002) |
 | Shared state | Yjs CRDT document per board, fractional index keys for ordering (ADR 0003) |
 | API to real-time signalling | PostgreSQL `LISTEN/NOTIFY` (ADR 0005) |
 | Web | Next.js 16, TypeScript, Yjs client, IndexedDB offline cache |
 | Infra | Docker Compose locally, GitHub Actions CI |
-| Testing | Pest (API), Vitest (real-time server and web), Playwright (two-browser e2e) |
+| Testing | Vitest against real Postgres (API and real-time server), Vitest (web), Playwright (two-browser e2e) |
 
 Repo layout (monorepo):
 
 ```
 Boardsync/
-  api/        Laravel API: auth, workspaces, boards, members, comments, activity, tickets
   realtime/   Node WebSocket server: Yjs rooms, auth, rate limits, persistence
-  web/        Next.js app: board UI, presence, offline cache
+  web/        Next.js app: board UI, presence, offline cache, and the API and database schema
   infra/      docker compose
   docs/       ADRs
 ```
@@ -55,7 +55,7 @@ Later: labels, due dates, attachments, email invitations, board history restore,
 - `comments`: id, board_id, card_id, user_id, body, created_at, deleted_at
 - `activities`: id, board_id, user_id, type, subject_id, data (jsonb), created_at
 
-Effective board role: workspace owner or admin is board admin on every board in the workspace; otherwise an explicit `board_members` row; otherwise a workspace member gets editor on a `workspace` visibility board; otherwise no access.
+Effective board role: the highest that applies. Workspace owners and admins are board admins on every board in the workspace, workspace members are editors on a `workspace` visibility board, and an explicit `board_members` row can raise that but not lower it. So `viewer` only limits people on private boards. Without any of these there is no access.
 
 ## Hard problems
 
@@ -98,3 +98,15 @@ Incoming updates are merged and appended to `board_doc_updates` in short batches
 - [x] M3: web app: auth, workspaces, board UI on Yjs with drag and drop, offline cache and reconnect (ADR 0008)
 - [x] M4: presence and live cursors, comments, activity log
 - [x] M5: two-browser Playwright e2e, Docker Compose, README, security review
+
+## Moving the API into Next.js (branch `feat/nextjs-api`, ADR 0010)
+
+The Laravel API moved into `web/`, with Postgres on a hosted server (first planned on Supabase, now Aiven). `realtime/` stays a separate Node service. The Laravel code was removed afterwards; the README names the last commit that contains it.
+
+- [x] N0: ADR for data access, migrations, auth, pooling and signalling
+- [x] N1: schema, migration runner, data layer, registration, login, logout, sessions, workspaces, members, roles
+- [x] N2: boards, board members, comments, activity, tickets, NOTIFY signalling, scheduled clean-up
+- [x] N3: `web/` on the in-app backend, realtime and e2e tests without Laravel, Docker Compose
+- [x] N4: CI, README, deploy guide, security review, pull request
+- [x] N5: dedicated Aiven database: connection budget, private CA, outage recovery, clean-up with `pg_cron`, tried on the real service (ADR 0011)
+- [x] N6: Laravel removed, landing page with an in-memory merge demo

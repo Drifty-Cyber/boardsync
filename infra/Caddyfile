@@ -11,7 +11,7 @@
 	}
 }
 
-# The web app. The API has no public address: only the web server calls it.
+# The web app, which also serves the API under /api/v1.
 {$WEB_DOMAIN} {
 	import security
 	encode zstd gzip

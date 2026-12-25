@@ -14,8 +14,8 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "outDir": "dist",
-    "rootDir": "."
+    "allowJs": true,
+    "noEmit": true
   },
   "include": ["src", "test", "vitest.config.ts"]
 }

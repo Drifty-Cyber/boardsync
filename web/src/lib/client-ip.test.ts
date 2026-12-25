@@ -1,24 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { clientIpFrom, clientIpHeaders } from "./client-ip";
+import { clientIpFrom, trustsProxy } from "./client-ip";
 
-describe("clientIpHeaders", () => {
-  const secret = "s".repeat(40);
-
-  it("vouches for the browser with the shared secret when one is configured", () => {
-    expect(clientIpHeaders("203.0.113.9", secret)).toEqual({
-      "X-Boardsync-Proxy-Secret": secret,
-      "X-Boardsync-Client-Ip": "203.0.113.9",
-    });
-  });
-
-  it("falls back to X-Forwarded-For without a usable secret", () => {
-    expect(clientIpHeaders("203.0.113.9", undefined)).toEqual({ "X-Forwarded-For": "203.0.113.9" });
-    expect(clientIpHeaders("203.0.113.9", "too-short")).toEqual({ "X-Forwarded-For": "203.0.113.9" });
-  });
-
-  it("sends nothing, not even the secret, when the address is unknown or invalid", () => {
-    expect(clientIpHeaders(null, secret)).toEqual({});
-    expect(clientIpHeaders("evil\r\nX: 1", secret)).toEqual({});
+describe("trustsProxy", () => {
+  it("trusts a proxy only when told to, or on Vercel, which overwrites the header", () => {
+    expect(trustsProxy({})).toBe(false);
+    expect(trustsProxy({ TRUST_PROXY: "0" })).toBe(false);
+    expect(trustsProxy({ TRUST_PROXY: "1" })).toBe(true);
+    expect(trustsProxy({ VERCEL: "1" })).toBe(true);
   });
 });
 

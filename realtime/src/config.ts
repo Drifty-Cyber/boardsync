@@ -1,5 +1,6 @@
 import type { BlockList } from "node:net";
 import { parseTrustedProxies } from "./client-ip.js";
+import { pgOptions, type PgOptions } from "./pg-options.js";
 
 export type Limits = {
   /** Largest WebSocket frame accepted, in bytes. */
@@ -27,9 +28,11 @@ export type Limits = {
 export type Config = {
   port: number;
   host: string;
-  databaseUrl: string;
-  /** Schemas to use on a shared database (DB_SEARCH_PATH), or null for the server default. */
-  dbSearchPath: string | null;
+  connection: PgOptions;
+  /** Schema holding the tables (DB_SCHEMA). */
+  dbSchema: string;
+  /** Postgres channel the API sends its events on. */
+  notifyChannel: string;
   /** Pooled connections; keep low on small shared databases. */
   dbPoolMax: number;
   allowedOrigins: string[];
@@ -80,14 +83,13 @@ export function databaseUrlFromEnv(env: NodeJS.ProcessEnv): string {
   return `postgres://${user}${password}@${host}:${port}/${database}`;
 }
 
-/** Plain lowercase schema names only, since they end up in connection options. */
-export function searchPathFromEnv(value: string | undefined): string | null {
-  const trimmed = (value ?? "").replace(/\s+/g, "");
-  if (trimmed === "") return null;
-  if (!/^[a-z_][a-z0-9_]{0,62}(,[a-z_][a-z0-9_]{0,62})*$/.test(trimmed)) {
-    throw new Error(`DB_SEARCH_PATH must be comma separated lowercase schema names, got ${value}`);
+/** Plain lowercase names only: identifiers cannot be bound as query parameters. */
+export function identifier(value: string | undefined, setting: string, fallback: string): string {
+  const name = (value ?? "").trim() || fallback;
+  if (!/^[a-z_][a-z0-9_]{0,39}$/.test(name)) {
+    throw new Error(`${setting} must be a plain lowercase name of at most 40 characters.`);
   }
-  return trimmed;
+  return name;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -103,12 +105,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
   }
 
+  const dbSchema = identifier(env.DB_SCHEMA, "DB_SCHEMA", "boardsync");
+  const channel = env.NOTIFY_CHANNEL?.trim();
+
   return {
     port: int(env.PORT, 4100),
     host: env.HOST ?? "127.0.0.1",
-    databaseUrl: databaseUrlFromEnv(env),
-    dbSearchPath: searchPathFromEnv(env.DB_SEARCH_PATH),
-    dbPoolMax: Math.max(1, int(env.DB_POOL_MAX, 10)),
+    connection: pgOptions(databaseUrlFromEnv(env), env),
+    dbSchema,
+    // Same default as notifyChannel in web/db/connection.mjs.
+    notifyChannel: channel ? identifier(channel, "NOTIFY_CHANNEL", "") : `${dbSchema}_events`,
+    dbPoolMax: Math.max(1, int(env.DB_POOL_MAX, 3)),
     allowedOrigins: origins,
     limits: defaultLimits,
     persistDebounceMs: int(env.PERSIST_DEBOUNCE_MS, 300),

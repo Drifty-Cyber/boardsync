@@ -3,11 +3,11 @@ import { cookies } from "next/headers";
 import { safeNextPath } from "./safe-path";
 
 const SESSION_COOKIE = "bs_session";
-const TOKEN_PATTERN = /^\d+\|[A-Za-z0-9]{40,80}$/;
+const TOKEN_PATTERN = /^\d{1,15}\|[0-9a-f]{64}$/;
 
 export { safeNextPath };
 
-/** The API token lives only in an httpOnly cookie (ADR 0001); browser scripts never see it. */
+/** The session token lives only in an httpOnly cookie (ADR 0001); browser scripts never see it. */
 export async function setSession(token: string, expiresAt: string): Promise<void> {
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,

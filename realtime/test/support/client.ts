@@ -77,6 +77,14 @@ export class TestClient {
     });
   }
 
+  /** Sends an update as it is, whatever this client's own document holds. */
+  sendUpdate(update: Uint8Array): void {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, MSG_SYNC);
+    syncProtocol.writeUpdate(encoder, update);
+    this.send(encoding.toUint8Array(encoder));
+  }
+
   send(message: Uint8Array): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(message);
   }
